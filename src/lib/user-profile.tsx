@@ -178,9 +178,9 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
           avatarUrl: data.avatar_url ?? DEFAULT_PROFILE.avatarUrl,
           username: data.username ?? DEFAULT_PROFILE.username,
           // Round 8: header subtitle shows the user's own department/program
-          // rather than the institution-wide default. Fall back to prev so
-          // empty strings don't clobber a previously-cached value.
+          // rather than the institution-wide default.
           studyProgram: data.jurusan ?? DEFAULT_PROFILE.studyProgram,
+          faculty: data.fakultas_name ?? DEFAULT_PROFILE.faculty,
         });
       } catch {
         // ignore — fall back to cached profile

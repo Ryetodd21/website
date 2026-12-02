@@ -1,5 +1,3 @@
-"use client";
-import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { CHANGELOG, KIND_DOT, KIND_LABEL } from "./_data";
 
@@ -31,10 +29,6 @@ function ChangelogChannelBlock({
   channel: (typeof CHANGELOG)[number];
   delay: number;
 }) {
-  const [openVersion, setOpenVersion] = useState<string | null>(
-    channel.versions[0]?.version ?? null
-  );
-
   return (
     <section
       className="animate-fade-up"
@@ -50,25 +44,22 @@ function ChangelogChannelBlock({
           </h2>
         </div>
         <span className="font-mono text-[11px] text-ink/55 shrink-0">
-          {channel.versions.length} versi
+          {channel.versions.length} catatan
         </span>
       </header>
 
       <p className="text-sm text-ink/65 leading-relaxed mb-6">{channel.blurb}</p>
 
       <ol className="space-y-5">
-        {channel.versions.map((v) => {
-          const isOpen = openVersion === v.version;
+        {channel.versions.map((v, index) => {
           return (
             <li
               key={v.version}
               className="border border-hairline bg-paper transition-shadow hover:shadow-[var(--shadow-card)]"
             >
-              <button
-                type="button"
-                onClick={() => setOpenVersion(isOpen ? null : v.version)}
-                className="w-full flex items-start gap-4 text-left px-5 py-4 group/changelog"
-                aria-expanded={isOpen}
+              <details name={channel.channel} open={index === 0} className="group">
+              <summary
+                className="flex w-full cursor-pointer list-none items-start gap-4 px-5 py-4 text-left [&::-webkit-details-marker]:hidden"
               >
                 <span className="font-mono text-[11px] text-ink/45 shrink-0 tabular-nums mt-1 w-16">
                   {v.version}
@@ -82,13 +73,11 @@ function ChangelogChannelBlock({
                   </span>
                 </span>
                 <ChevronDown
-                  className={`h-4 w-4 text-ink/45 shrink-0 mt-1 transition-transform ${
-                    isOpen ? "rotate-180 text-ink" : ""
-                  }`}
+                  aria-hidden="true"
+                  className="mt-1 h-4 w-4 shrink-0 text-ink/65 transition-transform group-open:rotate-180 motion-reduce:transition-none"
                   strokeWidth={2}
                 />
-              </button>
-              {isOpen && (
+              </summary>
                 <div className="px-5 pb-5 pt-1 border-t border-hairline bg-paper">
                   <ul className="space-y-2.5">
                     {v.changes.map((c, i) => (
@@ -109,7 +98,7 @@ function ChangelogChannelBlock({
                     ))}
                   </ul>
                 </div>
-              )}
+              </details>
             </li>
           );
         })}

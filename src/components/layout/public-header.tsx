@@ -12,7 +12,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 // ─── Shared landing-style public header ────────────────────────────────────
 //
 // Digunakan di semua halaman publik kecuali dashboard:
-//   /, /login, /register, /privacy, /changelog.
+//   /, /login, /register, /privacy, /kontributor.
 //
 // Logo + nav utama + dropdown Akun + dropdown Bantuan + theme toggle +
 // CTA "Masuk Sistem" di kanan. Background transparan di atas, paper
@@ -21,15 +21,14 @@ import { ThemeToggle } from "@/components/theme-toggle";
 const UNG_LOGO = "/ung-logo.webp";
 
 const TOPIC_LINKS = [
-  { label: "Tentang", href: "#tentang" },
-  { label: "Sistem", href: "#sistem" },
-  { label: "Cara Kerja", href: "#cara-kerja" },
-  { label: "Kontributor", href: "#kontributor" },
+  { label: "Tentang", href: "/#tentang" },
+  { label: "Sistem", href: "/#sistem" },
+  { label: "Cara Kerja", href: "/#cara-kerja" },
+  { label: "Kontributor", href: "/kontributor" },
 ] as const;
 
 const BANTUAN_ITEMS: ReadonlyArray<{ label: string; href: string; external?: boolean }> = [
   { label: "Kebijakan Privasi", href: "/privacy", external: false },
-  { label: "Changelog",        href: "/changelog", external: false },
   { label: "Status Sistem",    href: "/monitoring", external: false },
   { label: "Dokumentasi API",  href: "/#sistem", external: false },
 ];

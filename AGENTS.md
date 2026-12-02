@@ -28,7 +28,8 @@ Alias `@/*` → `src/*`. Output `standalone`. Lockfile npm. `README.md` masih te
 | --- | --- |
 | `/` | Landing publik (`src/app/_components/landing-view.tsx`). |
 | `/login`, `/register` | Masuk dan pendaftaran publik; backend memutuskan role/aktivasi. |
-| `/privacy`, `/changelog` | Privasi dan riwayat perubahan (`src/app/changelog/_components/_data.ts`). |
+| `/privacy`, `/kontributor` | Halaman publik: kebijakan privasi dan profil satu pengembang beserta daftar kontributor. Beranda hanya menautkan profil. |
+| `/dashboard/changelog` | Catatan pembaruan untuk admin/dosen aktif. Server memeriksa `/api/auth/me` sebelum merender data `server-only`. URL publik lama `/changelog` tidak tersedia. |
 | `/dashboard` | Ringkasan metrik dan grafik. |
 | `/monitoring` | Pemantauan mahasiswa, aktivitas, konteks lokasi. |
 | `/students` | Daftar/pengelolaan mahasiswa dan hasil klaster. |
@@ -51,7 +52,7 @@ Route dashboard di grup `(dashboard)`; nama grup bukan bagian URL. Layout bersam
 5. Response 204 → `undefined`. Error Pydantic/HTTP dinormalisasi dari `detail`; jangan anggap selalu string.
 6. `getCurrentUser()` memakai `noRedirect`, null saat gagal. Logout hanya navigasi setelah API berhasil; cache profil dibersihkan. Login sukses membersihkan cache akun sebelumnya.
 
-`AuthGuard` menangani sesi UI, `RoleGate` memeriksa role; saat role belum diketahui RoleGate boleh optimistis. Data sensitif tetap dijaga endpoint. `src/proxy.ts` memasang security headers, bukan autentikator dashboard. Konvensi `middleware` sudah deprecated di Next.js 16 — jangan membuat `src/middleware.ts` baru; export-nya `proxy`, `config.matcher` tetap, dan file proxy selalu jalan di runtime Node.js.
+`AuthGuard` menangani sesi UI, `RoleGate` memeriksa role; saat role belum diketahui RoleGate boleh optimistis. Data sensitif tetap dijaga endpoint. `src/proxy.ts` memasang security headers dan mengalihkan tamu tanpa cookie dari `/dashboard/changelog` ke login; pemeriksaan sesi/role sesungguhnya dilakukan halaman melalui FastAPI. Konvensi `middleware` sudah deprecated di Next.js 16 — jangan membuat `src/middleware.ts` baru; export-nya `proxy`, `config.matcher` tetap, dan file proxy selalu jalan di runtime Node.js.
 
 `src/lib/user-profile.tsx` profil untuk header/sidebar/page. `src/lib/institution.tsx` cache lokal `institution_profile_v1`, pemetaan snake/camel, logo maks 2 MB.
 
@@ -65,12 +66,14 @@ Route dashboard di grup `(dashboard)`; nama grup bukan bagian URL. Layout bersam
 - `eventInAcademicScope()` membuang event stream di luar scope; event tanpa `program_studi_id` tetap tampil.
 - **Exact match wajib.** `normalizeAcademicName()` = lowercase + buang non-alfanumerik + trim. Substring matching pernah membuat kode `SI` cocok ke "Pendidikan Teknologi Informasi" dan mengunci dosen SI ke data PTI. Jangan dikembalikan.
 
-Halaman Akademik punya filter prodi lokal per tabel Mata Kuliah dan Jadwal (`filterProdiMk`/`filterProdiJdw`), dengan empty state berbeda untuk "filter kosong" vs "belum ada data".
+Halaman Akademik punya filter prodi lokal per tabel Mata Kuliah dan Jadwal (`filterProdiMk`/`filterProdiJdw`), dengan empty state berbeda untuk "filter kosong" vs "belum ada data". Menyetujui request jadwal mahasiswa (section 05) memanggil backend yang mempublikasikan slot ke jadwal prodi; setelah sukses halaman memuat ulang daftar Mata Kuliah + Jadwal agar section 02/03 langsung berisi baris baru. Toast membedakan `published_to_master` true/false.
 
 ## Realtime
 
 - `subscribeLogsStreamWebSocket` di `src/lib/api.ts` mengembalikan cleanup. Panggil saat unmount; jangan buat stream ganda atau timer reconnect yang tertinggal.
 - Path aktif `/api/logs/stream/ws`; browser mengirim cookie HttpOnly `access_token`, bukan JWT di URL.
+- `/logs` menyatukan REST dan WS dengan kunci `(tipe, log_id)` untuk penggunaan aplikasi dan lokasi. Tanpa ID DB, fallback aplikasi = mahasiswa/tanggal bisnis/`schedule_id` (null eksplisit = tanpa jadwal); lokasi = mahasiswa/waktu rekam/koordinat. Event tanpa identitas yang cukup, atau tanpa prodi saat filter aktif, memicu pemuatan ulang REST sesuai filter.
+- Saat jurusan/prodi berubah, `/logs` mengosongkan buffer dan direktori mahasiswa serta membatalkan request lama. Event scope aktif selama pemuatan tetap menang atas snapshot REST, termasuk respons kosong. Total dan Diproses menghitung baris unik dalam buffer (maks. 200); ekspor mengikuti filter tabel.
 - URL dibentuk dari origin API (HTTP→WS, HTTPS→WSS). `NEXT_PUBLIC_WS_RELAY_URL` hanya dipakai bila hostname dan skema aman sama dengan origin API — cookie host-only tidak berlaku di subdomain lain. Reconnect backoff terbatas; tiap koneksi memeriksa sesi via `/api/auth/me`; sesi invalid menghentikan retry.
 - Jangan hidupkan SSE atau `/logs/stream-auth` hanya karena dokumentasi lama menyebutnya.
 - `next.config.ts` mengekspos `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) dan rewrite `/api/:path*` → `http://api:8000/api/:path*`. Host `api` adalah DNS Docker.
@@ -146,7 +149,7 @@ Build memakai font Google sehingga bergantung jaringan. Tidak ada script `test` 
 
 Pemeriksaan terfokus:
 - `node scripts/regression-check.cjs` — refresh, logout/cache, lifecycle WebSocket, ekspor CSV, batas minggu WITA.
-- `node scripts/dashboard-ui-check.cjs` — animasi metrik, pembatalan data, loading/retry, label klaster dinamis, alur AI. Node dengan hook/API tiruan, bukan pengganti browser.
+- `node scripts/dashboard-ui-check.cjs` — regresi `/logs` (identitas REST/WS, jadwal berbeda, ganti scope, respons kosong/terlambat, penghitung dan ekspor), animasi metrik, pembatalan data, loading/retry, label klaster dinamis, alur AI. Node dengan hook/API tiruan, bukan pengganti browser.
 - `scripts/workspace-browser-check.cjs` — Playwright/Chromium dari direktori alat sementara (tidak masuk `package.json`). Mengintersep semua API/WS dengan data sintetis dan menolak host non-loopback. Butuh server frontend lokal:
 
 ```bash
@@ -155,7 +158,7 @@ NODE_PATH=/tmp/monitor-ung-ui-check/node_modules node scripts/workspace-browser-
 
 `UI_BASE_URL` default `http://127.0.0.1:3100`; `UI_EVIDENCE_DIR` default `/tmp/monitor-ung-overhaul-evidence`.
 
-Smoke publik cepat: `/`, `/login`, `/privacy`, `/changelog`, `/register`, `/api/status` harus 200; `/api/auth/me` tanpa sesi 401. Probe `urllib` tanpa konteks browser bisa menerima 403 dari Cloudflare — jangan simpulkan layanan mati dari satu client probe.
+Smoke publik cepat: `/`, `/login`, `/privacy`, `/kontributor`, `/register`, `/api/status` harus 200; `/changelog` harus 404. Tanpa sesi, `/api/auth/me` memberi 401 dan `/dashboard/changelog` mengarahkan ke login. Probe `urllib` tanpa konteks browser bisa menerima 403 dari Cloudflare — jangan simpulkan layanan mati dari satu client probe.
 
 ## Performance (terpasang)
 
@@ -180,6 +183,8 @@ docker compose --env-file .env.production -f docker-compose.yml -f compose.vps.y
 ```
 
 Saat mengubah aset di `public/`, verifikasi ukuran **di dalam container** (`docker exec monitorung-web ls -l public/<file>`), bukan hanya di host — pernah terjadi rsync mendarat di direktori salah sehingga image dibangun dari aset lama.
+
+Status 2026-11-28 (build 2026-11-26): `monitorung-web:latest` `4e7cf2a14ca4` aktif di VPS (`healthy`, `RestartCount=0`), cocok dengan source lokal terakhir (`2026-11-26 20:37 WITA`, `public/` identik, bundle memuat `https://monitorterop.my.id`). Origin & publik: `/`, `/login`, `/privacy`, `/kontributor`, `/register` 200; `/changelog` 404; `/dashboard/changelog` 307. Rollback: `monitorung-web:rollback` `68e11c588f72` (rilis 2026-11-20). Pasangan API: `monitorung-api:latest` `da28d53fd6f1`.
 
 Status 2026-11-17 (deploy migrasi proxy, setelah optimalisasi RAM): `monitorung-web:latest` `sha256:56f0bbb35f09…`, container healthy, `/`, `/login`, `/opengraph-image` 200. Rollback di VPS: `monitorung-web:pre-proxy` `sha256:03a6d862e517…` dan `monitorung-web:rollback` `sha256:d5875b2048…`; rollback lewat `docker tag` + `up -d --no-deps --wait web`. API pasangannya `monitorung-api:latest` `sha256:2ba98c96055a…`. Build web bersih: warning `middleware deprecated` dan `Edge Runtime deprecated` hilang setelah migrasi ke `src/proxy.ts` + penghapusan `runtime = "edge"` di OG image; warning `Custom Cache-Control headers` tetap ada dan disengaja.
 

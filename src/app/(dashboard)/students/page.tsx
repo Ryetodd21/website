@@ -82,14 +82,25 @@ const loadModelLabels = (signal: AbortSignal) => getModelHistory({ signal });
 
 function relativeTime(date: string | null): string {
   if (!date) return "Belum ada";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
+  if (m) {
+    const nowWita = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" });
+    const [ty, tm, td] = nowWita.split("-").map(Number);
+    const targetUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const todayUtc = Date.UTC(ty, tm - 1, td);
+    const days = Math.floor((todayUtc - targetUtc) / 86_400_000);
+    if (days <= 0) return "Hari ini";
+    if (days === 1) return "Kemarin";
+    if (days < 7) return `${days} hari lalu`;
+    return new Date(targetUtc).toLocaleDateString("id-ID", {
+      day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Makassar",
+    });
+  }
   const d = new Date(date);
-  const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
-  const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-  if (days === 0) return "Hari ini";
-  if (days === 1) return "Kemarin";
-  if (days < 7) return `${days} hari lalu`;
-  return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
+  if (Number.isNaN(d.getTime())) return "Belum ada";
+  return d.toLocaleDateString("id-ID", {
+    day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Makassar",
+  });
 }
 
 export default function StudentsPage() {
@@ -344,6 +355,7 @@ function StudentsPageInner() {
                 setNewSemester("1");
                 setNewProgram("");
                 setNewAdvisorId("");
+                resetFormDirty();
                 loadStudents();
               } catch (err) {
                 toast.error(err instanceof Error ? err.message : "Gagal menambah mahasiswa");

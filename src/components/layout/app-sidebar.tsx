@@ -70,7 +70,7 @@ export function AppSidebar() {
               <ul className="space-y-1">
 
                 {items.filter(item => item.group === group).map(item => {
-                  const active = pathname === item.href || pathname.startsWith(item.href + "/");
+                  const active = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href + "/"));
                   const Icon = item.icon;
                   const link = <Link
                     href={item.href}

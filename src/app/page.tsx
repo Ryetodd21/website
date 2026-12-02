@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 import { LandingView } from "./_components/landing-view";
 
+const title = "Monitor UNG · Waktu layar dan jadwal kuliah";
+const description = "Bandingkan waktu layar harian dengan pemakaian ponsel saat kuliah. Mahasiswa melihat ringkasan di Android; dosen membaca riwayat per kelas untuk bimbingan akademik.";
+
 export const metadata: Metadata = {
-  title: "Monitor UNG · Sistem Monitoring Distraksi Belajar Mahasiswa",
-  description:
-    "Pahami kebiasaan digital mahasiswa melalui aktivitas smartphone, jadwal kuliah, " +
-    "dan konteks kampus. Aplikasi Android untuk mahasiswa, dashboard untuk dosen dan admin UNG.",
+  title,
+  description,
   openGraph: {
-    title: "Monitor UNG · Sistem Monitoring Distraksi Belajar",
-    description:
-      "Kenali pola aktivitas mahasiswa dan dukung pendampingan akademik dengan data yang kontekstual.",
+    title,
+    description,
     type: "website",
   },
 };

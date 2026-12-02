@@ -9,21 +9,9 @@ interface ShortcutGroup {
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
-    title: "Navigasi",
-    shortcuts: [
-      { keys: ["G", "D"], label: "Dashboard" },
-      { keys: ["G", "M"], label: "Mahasiswa" },
-      { keys: ["G", "R"], label: "Laporan" },
-      { keys: ["G", "L"], label: "Log Aktivitas" },
-      { keys: ["G", "A"], label: "AI Analisis" },
-      { keys: ["G", "K"], label: "Akademik" },
-    ],
-  },
-  {
     title: "Aksi",
     shortcuts: [
       { keys: ["?"], label: "Bantuan pintasan ini" },
-      { keys: ["R"], label: "Muat ulang data" },
       { keys: ["Esc"], label: "Tutup dialog atau panel" },
     ],
   },
@@ -48,21 +36,20 @@ export function ShortcutsHelp() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (
-        e.key === "?" &&
-        !["INPUT", "TEXTAREA", "SELECT"].includes(
-          (e.target as HTMLElement)?.tagName ?? "",
-        )
-      ) {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target != null &&
+        (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable);
+      if (e.key === "?" && !isEditing) {
         e.preventDefault();
         setOpen((o) => !o);
-      } else if (e.key === "Escape" && open) {
+      } else if (e.key === "Escape") {
         setOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, []);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

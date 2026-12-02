@@ -91,7 +91,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   if (sig) fetchOpts.signal = sig;
 
   const scopeHeaders: Record<string, string> = {};
-  const isMetaPath = path.startsWith("/api/jurusan") || path.startsWith("/api/fakultas") || path.startsWith("/api/auth");
+  const isMetaPath = path.startsWith("/api/jurusan") || path.startsWith("/api/fakultas") || path.startsWith("/api/program-studi") || path.startsWith("/api/auth");
   if (!isMetaPath) {
     if (activeJurusanId && activeJurusanId !== "all") {
       scopeHeaders["x-jurusan-id"] = activeJurusanId;
@@ -102,8 +102,9 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   }
 
   const explicitHeaders = (options.headers as Record<string, string>) ?? {};
+  const method = (options.method ?? "GET").toUpperCase();
   fetchOpts.headers = {
-    ...(options.method !== "GET" && options.method !== "HEAD" ? { "Content-Type": "application/json" } : {}),
+    ...(method !== "GET" && method !== "HEAD" ? { "Content-Type": "application/json" } : {}),
     ...scopeHeaders,
     ...explicitHeaders,
   };
@@ -128,9 +129,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   const isAuthMutatingPath =
     path === "/api/auth/login" ||
     path === "/api/auth/refresh" ||
-    path === "/api/auth/logout" ||
-    path === "/api/auth/devices" ||
-    path.startsWith("/api/auth/devices/");
+    path === "/api/auth/logout";
   if (res.status === 401 && !isAuthMutatingPath) {
     const newAccessToken = await refreshAccessToken();
     if (newAccessToken) {
@@ -286,6 +285,7 @@ export async function logout() {
 }
 
 export function clearUserCache() {
+  setAcademicScopeHeaders(null, null);
   if (typeof window === "undefined") return;
   for (const key of ["user_profile_v1", "institution_profile_v1", "notification_prefs", "command-palette-recents"]) {
     try { window.localStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
@@ -297,21 +297,6 @@ export function clearUserCache() {
 
 export async function getModelHistory(options?: FetchOptions) {
   return apiFetch<ModelVersion[]>("/api/models/history", options);
-}
-
-export async function getLatestResult() {
-  return apiFetch<LatestResult>("/api/models/results/latest");
-}
-
-export async function updateModelConfig(config: {
-  pca_n_components: number;
-  kmeans_n_clusters: number;
-  cluster_labels?: Record<string, string>;
-}): Promise<{ message: string; config: { pca_n_components: number; kmeans_n_clusters: number } }> {
-  return apiFetch("/api/models/config", {
-    method: "PUT",
-    body: JSON.stringify(config),
-  });
 }
 
 export async function triggerTraining(config: {
@@ -411,25 +396,6 @@ export interface StudentListResponse {
   active_model_version: number | null;
 }
 
-export async function getStudents(params?: {
-  page?: number;
-  page_size?: number;
-  search?: string;
-  cluster_filter?: string;
-  program_studi_id?: string;
-  advisor_id?: string;
-}, signal?: AbortSignal): Promise<StudentListResponse> {
-  const sp = new URLSearchParams();
-  if (params?.page !== undefined) sp.set("page", String(params.page));
-  if (params?.page_size !== undefined) sp.set("page_size", String(params.page_size));
-  if (params?.search) sp.set("search", params.search);
-  if (params?.cluster_filter) sp.set("cluster_filter", params.cluster_filter);
-  if (params?.program_studi_id) sp.set("program_studi_id", params.program_studi_id);
-  if (params?.advisor_id) sp.set("advisor_id", params.advisor_id);
-  const qs = sp.toString();
-  return apiFetch<StudentListResponse>(`/api/students${qs ? "?" + qs : ""}`, { signal });
-}
-
 export interface StudentInput {
   nim: string;
   full_name: string;
@@ -453,10 +419,6 @@ export interface AdvisorOption {
   full_name: string;
   username: string;
   role: string;
-}
-
-export async function getAdvisors(signal?: AbortSignal): Promise<AdvisorOption[]> {
-  return apiFetch<AdvisorOption[]>("/api/users/advisors", { signal });
 }
 
 // ─── Schedule Requests ─────────────────────────────────────────────────────────
@@ -484,40 +446,9 @@ export interface ScheduleRequest {
   subject_name: string | null;
   lecturer_name: string | null;
   student_name: string | null;
-}
-
-export interface ScheduleRequestInput {
-  day_of_week: number;
-  start_time: string;
-  end_time: string;
-  room?: string | null;
-  subject_id?: string | null;
-  lecturer_id?: string | null;
-  subject_name_raw?: string | null;
-  lecturer_name_raw?: string | null;
-  campus_id?: string | null;
-  description?: string;
-}
-
-export async function createScheduleRequest(
-  input: ScheduleRequestInput,
-  signal?: AbortSignal
-): Promise<ScheduleRequest> {
-  return apiFetch<ScheduleRequest>("/api/schedule-requests", {
-    method: "POST",
-    body: JSON.stringify(input),
-    signal,
-  });
-}
-
-export async function getMyScheduleRequests(signal?: AbortSignal): Promise<{
-  requests: ScheduleRequest[];
-  total: number;
-}> {
-  return apiFetch<{ requests: ScheduleRequest[]; total: number }>(
-    "/api/schedule-requests/mine",
-    { signal }
-  );
+  // Set on the approve response: the slot was published into the prodi's
+  // master schedule (section 03) and is now visible to other students.
+  published_to_master?: boolean | null;
 }
 
 export async function getScheduleRequests(
@@ -642,8 +573,12 @@ export async function updateProgramStudi(
   });
 }
 
-export async function deleteProgramStudi(id: string): Promise<void> {
-  return apiFetch<void>(`/api/program-studi/${id}`, {
+export interface SoftDeleteResult {
+  detail?: string;
+}
+
+export async function deleteProgramStudi(id: string): Promise<SoftDeleteResult | void> {
+  return apiFetch<SoftDeleteResult | void>(`/api/program-studi/${id}`, {
     method: "DELETE",
   });
 }
@@ -694,8 +629,8 @@ export async function updateFakultas(
   });
 }
 
-export async function deleteFakultas(id: string): Promise<void> {
-  return apiFetch<void>(`/api/fakultas/${id}`, {
+export async function deleteFakultas(id: string): Promise<SoftDeleteResult | void> {
+  return apiFetch<SoftDeleteResult | void>(`/api/fakultas/${id}`, {
     method: "DELETE",
   });
 }
@@ -749,8 +684,8 @@ export async function updateJurusan(
   });
 }
 
-export async function deleteJurusan(id: string): Promise<void> {
-  return apiFetch<void>(`/api/jurusan/${id}`, {
+export async function deleteJurusan(id: string): Promise<SoftDeleteResult | void> {
+  return apiFetch<SoftDeleteResult | void>(`/api/jurusan/${id}`, {
     method: "DELETE",
   });
 }
@@ -923,14 +858,6 @@ export async function getRequestAkademik(
   return apiFetch<RequestAkademik[]>(`/api/request-akademik${qs ? "?" + qs : ""}`, { signal });
 }
 
-export async function createRequestAkademik(input: RequestAkademikInput, signal?: AbortSignal): Promise<RequestAkademik> {
-  return apiFetch<RequestAkademik>("/api/request-akademik", {
-    method: "POST",
-    body: JSON.stringify(input),
-    signal,
-  });
-}
-
 export async function reviewRequestAkademik(
   id: string,
   status: "approved" | "rejected",
@@ -970,19 +897,6 @@ export async function getLoginDevices(): Promise<LoginDevice[]> {
 export async function revokeLoginDevice(id: string): Promise<void> {
   return apiFetch<void>(`/api/auth/devices/${id}`, {
     method: "DELETE",
-  });
-}
-
-// ─── Logs ───────────────────────────────────────────────────────────────────
-
-export async function getLogs() {
-  return apiFetch<LogBatch[]>("/api/logs/sync-status");
-}
-
-export async function postLogs(logs: AppLogInput[]) {
-  return apiFetch("/api/logs/batch", {
-    method: "POST",
-    body: JSON.stringify(logs),
   });
 }
 
@@ -1075,6 +989,8 @@ export function subscribeLogsStreamWebSocket(
 
 export interface LogStreamEvent {
   type?: "app_log" | "location_log" | "connected";
+  log_id?: string | null;
+  schedule_id?: string | null;
   student_id?: string;
   student_name?: string;  // returned by /api/logs/history for admin/dosen
   nim?: string;          // returned by /api/logs/history for admin/dosen
@@ -1103,23 +1019,10 @@ export interface LogStreamEvent {
 
 // /api/logs/history returns { items, total, limit, offset } with
 // type "app_usage" | "location". Normalize back to LogStreamEvent[] so the
-// /logs page keeps one shape for history and SSE events.
-interface LogHistoryItem {
+// /logs page keeps row identity and payload identical across REST and WebSocket.
+interface LogHistoryItem extends Omit<LogStreamEvent, "type"> {
   type: "app_usage" | "location";
   student_id: string;
-  student_name?: string;
-  nim?: string;
-  log_date?: string;
-  recorded_at?: string;
-  total_screen_time_minutes?: number;
-  social_media_time_minutes?: number;
-  game_time_minutes?: number;
-  unlock_count?: number;
-  used_during_class?: boolean;
-  is_on_campus?: boolean;
-  matches_schedule?: boolean;
-  campus_id?: string | null;
-  geofence_status?: string | null;
 }
 
 export async function getLogHistory(limit = 100, signal?: AbortSignal) {
@@ -1164,11 +1067,39 @@ export interface ModelVersion {
   pca_n_components: number;
   kmeans_n_clusters: number;
   silhouette_score: number | null;
+  holdout_silhouette?: number | null;
+  holdout_davies_bouldin?: number | null;
+  holdout_calinski_harabasz?: number | null;
+  holdout_min_silhouette?: number | null;
   cluster_distribution: Record<string, number>;
   cluster_labels: Record<string, string>;
   inertia: number | null;
   train_size: number | null;
   test_size: number | null;
+  error_message?: string | null;
+}
+
+export interface ModelConfig {
+  pca_n_components: number;
+  kmeans_n_clusters: number;
+  cluster_labels?: Record<string, string>;
+}
+
+export async function getModelConfig(signal?: AbortSignal): Promise<ModelConfig> {
+  return apiFetch<ModelConfig>("/api/models/config", { signal });
+}
+
+export interface TrainingProgressStatus {
+  active: boolean;
+  version_number?: number;
+  phase?: string;
+  progress?: number;
+  message?: string;
+  updated_at?: string;
+}
+
+export async function getTrainingProgress(signal?: AbortSignal): Promise<TrainingProgressStatus> {
+  return apiFetch<TrainingProgressStatus>("/api/models/training-progress", { signal });
 }
 
 export interface LatestResult {
@@ -1190,7 +1121,6 @@ export interface ReportResponse {
   avg_unlock_count: number;
   avg_social_media_time: number;
   avg_game_time: number;
-  data: Array<{ student_id: string; avg_score: number }>;
   // Round 26 (P2): fields the server returns but the web interface
   // dropped. Used by the cluster filter dropdown — without these, the
   // filter shows "<all>" only and selecting any cluster silently does
@@ -1212,6 +1142,15 @@ export interface Student {
   cluster_name?: string | null;
   distraction_score?: number | null;
   last_log_date?: string | null;
+  latest_screen_time_minutes?: number | null;
+  latest_unlock_count?: number | null;
+  latest_social_media_time_minutes?: number | null;
+  latest_game_time_minutes?: number | null;
+  log_count?: number;
+  last_active_at?: string | null;
+  geofence_inside_count?: number;
+  geofence_outside_count?: number;
+  active_courses?: string[];
 }
 
 export interface LogBatch {
@@ -1241,6 +1180,7 @@ export interface User {
   full_name: string;
   jabatan: string;
   jurusan: string;
+  fakultas_name?: string | null;
   nip: string;
   role: UserRole;
   is_active: boolean;
@@ -1263,13 +1203,6 @@ export type UserUpdate = Partial<Omit<UserInput, "password">> & { password?: str
 
 export async function getUsers(opts: { signal?: AbortSignal } = {}): Promise<User[]> {
   return apiFetch<User[]>("/api/users", { signal: opts.signal });
-}
-
-export async function createUser(input: UserInput) {
-  return apiFetch<User>("/api/users", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
 }
 
 export async function updateUser(id: string, data: UserUpdate) {
@@ -1348,14 +1281,28 @@ export interface SystemStatus {
     role: UserRole;
     is_active: boolean;
   } | null;
+  security?: {
+    access_token_expire_minutes: number;
+    refresh_token_expire_days: number;
+    jwt_secret_min_length?: number;
+  };
 }
 
 export async function getSystemStatus(): Promise<SystemStatus> {
   return apiFetch<SystemStatus>("/api/status");
 }
 
-export async function getActiveUsers(): Promise<{ users: User[]; count: number }> {
-  return apiFetch<{ users: User[]; count: number }>("/api/status/active-users");
+export interface ServerNotificationItem {
+  id: string;
+  kind: "training" | "alert" | "info" | "user" | "report" | "system";
+  pref_key?: string;
+  title: string;
+  message: string;
+  created_at?: string | null;
+}
+
+export async function getNotifications(signal?: AbortSignal): Promise<{ items: ServerNotificationItem[] }> {
+  return apiFetch<{ items: ServerNotificationItem[] }>("/api/notifications", { signal });
 }
 
 // ─── AI Chat ────────────────────────────────────────────────────────────────────
@@ -1390,10 +1337,6 @@ export async function chatWithAI(
       ...(options?.model ? { model: options.model } : {}),
     }),
   });
-}
-
-export async function getGroqModels(): Promise<{ models: string[]; default: string }> {
-  return apiFetch<{ models: string[]; default: string }>("/api/ai/models");
 }
 
 export interface ClusterContext {
@@ -1497,10 +1440,6 @@ export interface ExtendedContext {
   } | null;
 }
 
-export async function getExtendedContext(): Promise<ExtendedContext> {
-  return apiFetch<ExtendedContext>("/api/ai/extended-context");
-}
-
 // ─── Seed Data ────────────────────────────────────────────────────────────────
 
 export interface SeedStatus {
@@ -1509,6 +1448,7 @@ export interface SeedStatus {
   logs_in_db: number;
   logs_from_seed: number;
   seed_data_ready: boolean;
+  generate_enabled?: boolean;
 }
 
 export interface SeedGenerateResult {

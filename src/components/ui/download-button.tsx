@@ -87,10 +87,19 @@ function rowsToHtml<T>(data: T[], columns: DownloadColumn<T>[], options: {
   downloadedBy?: { name: string; role: string; email?: string; nip?: string };
 }): string {
   const now = new Date();
-  const dateStr = now.toLocaleDateString("id-ID", { day: "2-digit", month: "long", year: "numeric" });
-  const hh = String(now.getHours()).padStart(2, "0");
-  const mm = String(now.getMinutes()).padStart(2, "0");
-  const dateTimeGenerated = `${dateStr} pukul ${hh}:${mm} WITA`;
+  const dateStr = now.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Makassar",
+  });
+  const timeStr = now.toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Makassar",
+  }).replace(".", ":");
+  const dateTimeGenerated = `${dateStr} pukul ${timeStr} WITA`;
 
   // Check if data has section column for grouping
   const hasSection = columns.some(c => c.key === "section");

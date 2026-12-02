@@ -22,7 +22,56 @@ import {
 import { DropdownBackdrop } from "@/components/ui/dropdown-backdrop";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { getSystemStatus, type SystemStatus } from "@/lib/api";
+import { getNotifications, getSystemStatus, type ServerNotificationItem, type SystemStatus } from "@/lib/api";
+
+const NOTIF_SEEN_KEY = "monitor_ung_notif_seen_v1";
+
+function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return "Baru saja";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "Baru saja";
+  const mins = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+  if (mins < 1) return "Baru saja";
+  if (mins < 60) return `${mins} menit lalu`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} jam lalu`;
+  return `${Math.floor(hours / 24)} hari lalu`;
+}
+
+function loadSeenState(): { read: string[]; dismissed: string[] } {
+  try {
+    const raw = localStorage.getItem(NOTIF_SEEN_KEY);
+    if (!raw) return { read: [], dismissed: [] };
+    const p = JSON.parse(raw) as Partial<{ read: string[]; dismissed: string[] }>;
+    return { read: Array.isArray(p.read) ? p.read : [], dismissed: Array.isArray(p.dismissed) ? p.dismissed : [] };
+  } catch {
+    return { read: [], dismissed: [] };
+  }
+}
+
+function saveSeenState(read: Set<string>, dismissed: Set<string>) {
+  try {
+    localStorage.setItem(
+      NOTIF_SEEN_KEY,
+      JSON.stringify({ read: [...read].slice(-200), dismissed: [...dismissed].slice(-200) }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadNotifFilters(): Record<string, boolean> {
+  const merged: Record<string, boolean> = {};
+  for (const key of ["notification_prefs", "monitor_ung_notif_prefs_v1"]) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) Object.assign(merged, JSON.parse(raw) as Record<string, boolean>);
+    } catch {
+      // ignore malformed storage
+    }
+  }
+  return merged;
+}
 
 type NotificationKind =
   | "training"
@@ -51,7 +100,7 @@ function buildServerItems(status: SystemStatus | null): Omit<AppNotification, "u
       id: "s1",
       kind: "server",
       title: "Server aktif",
-      message: `Versi ${status.server.version} · ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZoneName: "short" })} WITA`,
+      message: `Versi ${status.server.version} · ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Makassar" })} WITA`,
       time: "Baru saja",
     });
   }
@@ -89,7 +138,7 @@ function groupByTime(notifs: AppNotification[]) {
   const today: AppNotification[] = [];
   const earlier: AppNotification[] = [];
   for (const n of notifs) {
-    if (n.time.includes("lalu") && !n.time.includes("hari")) today.push(n);
+    if (n.time === "Baru saja" || (n.time.includes("lalu") && !n.time.includes("hari"))) today.push(n);
     else earlier.push(n);
   }
   return { today, earlier };
@@ -133,42 +182,80 @@ export function NotificationPanel() {
   const [items, setItems] = useState<AppNotification[]>([]);
   const [serverItems, setServerItems] = useState<Omit<AppNotification, "unread">[]>([]);
 
-  // Fetch real server status on mount to populate server activity section
+  // Fetch server health + operational notifications on mount
   useEffect(() => {
     let cancelled = false;
-    async function fetchStatus() {
-      try {
-        const status = await getSystemStatus();
-        if (cancelled) return;
-        const items = buildServerItems(status);
-        if (cancelled) return;
-        setServerItems(items);
-      } catch {
-        // silently ignore — server items stay empty
+    const ctrl = new AbortController();
+    async function fetchAll() {
+      const [statusRes, notifRes] = await Promise.allSettled([
+        getSystemStatus(),
+        getNotifications(ctrl.signal),
+      ]);
+      if (cancelled) return;
+      if (statusRes.status === "fulfilled") {
+        setServerItems(buildServerItems(statusRes.value));
+      }
+      if (notifRes.status === "fulfilled") {
+        const seen = loadSeenState();
+        const readSet = new Set(seen.read);
+        const dismissedSet = new Set(seen.dismissed);
+        const prefs = loadNotifFilters();
+        const mapped: AppNotification[] = (notifRes.value.items ?? [])
+          .filter((n: ServerNotificationItem) => !dismissedSet.has(n.id))
+          .filter((n: ServerNotificationItem) => !n.pref_key || prefs[n.pref_key] !== false)
+          .map((n: ServerNotificationItem) => ({
+            id: n.id,
+            kind: n.kind,
+            title: n.title,
+            message: n.message,
+            time: formatRelativeTime(n.created_at),
+            unread: !readSet.has(n.id),
+          }));
+        setItems(mapped);
       }
     }
-    void fetchStatus();
-    return () => { cancelled = true; };
+    void fetchAll();
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
   }, []);
 
   const unreadCount = items.filter((n) => n.unread).length;
   const { today, earlier } = groupByTime(items);
 
-  const totalUnread = unreadCount + serverItems.length;
+  // Badge hanya menghitung notifikasi operasional yang belum dibaca, bukan item status server statis.
+  const totalUnread = unreadCount;
 
   function markAllRead() {
+    const seen = loadSeenState();
+    const read = new Set(seen.read);
+    for (const n of items) read.add(n.id);
+    saveSeenState(read, new Set(seen.dismissed));
     setItems((prev) => prev.map((n) => ({ ...n, unread: false })));
   }
 
   function markRead(id: string) {
+    const seen = loadSeenState();
+    const read = new Set(seen.read);
+    read.add(id);
+    saveSeenState(read, new Set(seen.dismissed));
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
   }
 
   function dismiss(id: string) {
+    const seen = loadSeenState();
+    const dismissed = new Set(seen.dismissed);
+    dismissed.add(id);
+    saveSeenState(new Set(seen.read), dismissed);
     setItems((prev) => prev.filter((n) => n.id !== id));
   }
 
   function clearAll() {
+    const seen = loadSeenState();
+    const dismissed = new Set(seen.dismissed);
+    for (const n of items) dismissed.add(n.id);
+    saveSeenState(new Set(seen.read), dismissed);
     setItems([]);
   }
 

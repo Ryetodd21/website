@@ -42,6 +42,10 @@ export function AcademicFilterProvider({ children }: { children: React.ReactNode
 
   const isDosen = profile.role.toLowerCase().trim() === "dosen";
 
+  useEffect(() => {
+    return () => setAcademicScopeHeaders(null, null);
+  }, []);
+
   // Load master jurusans and prodis once on mount
   useEffect(() => {
     let cancelled = false;

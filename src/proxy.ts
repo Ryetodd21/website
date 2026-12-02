@@ -54,12 +54,72 @@ const SECURITY_HEADERS: Record<string, string> = {
   ].join("; "),
 };
 
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(Buffer.from(base64, "base64").toString("utf8")) as { exp?: number };
+    if (typeof payload.exp !== "number") return true;
+    return payload.exp * 1000 <= Date.now() + 10_000;
+  } catch {
+    return true;
+  }
+}
+
+function redirectToLogin(request: NextRequest): NextResponse {
+  const response = NextResponse.redirect(new URL("/login", request.url));
+  response.headers.set("Cache-Control", "private, no-store");
+  return applySecurityHeaders(response);
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  if (pathname === "/dashboard/changelog") {
+    const accessToken = request.cookies.get("access_token")?.value;
+    const refreshToken = request.cookies.get("refresh_token")?.value;
+
+    if (!accessToken && !refreshToken) {
+      return redirectToLogin(request);
+    }
+
+    if (!accessToken || isJwtExpired(accessToken)) {
+      if (!refreshToken) return redirectToLogin(request);
+      const api = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      try {
+        const refreshRes = await fetch(new URL("/api/auth/refresh", api), {
+          method: "POST",
+          headers: { Cookie: `refresh_token=${refreshToken}` },
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!refreshRes.ok) return redirectToLogin(request);
+        const data = (await refreshRes.json()) as { access_token?: string };
+        const newAccessToken = data.access_token;
+        if (!newAccessToken) return redirectToLogin(request);
+
+        const requestHeaders = new Headers(request.headers);
+        const cookiePairs = request.cookies
+          .getAll()
+          .filter((c) => c.name !== "access_token")
+          .map((c) => `${c.name}=${c.value}`);
+        cookiePairs.push(`access_token=${newAccessToken}`);
+        requestHeaders.set("cookie", cookiePairs.join("; "));
+
+        const response = NextResponse.next({ request: { headers: requestHeaders } });
+        for (const sc of refreshRes.headers.getSetCookie?.() ?? []) {
+          response.headers.append("Set-Cookie", sc);
+        }
+        return applySecurityHeaders(response);
+      } catch {
+        return redirectToLogin(request);
+      }
+    }
+  }
+
   // Static assets (anything with a file extension) are served without CSP.
-  // Auth is handled by the client-side AuthGuard — the proxy cannot read the
-  // HttpOnly cookie set by the FastAPI backend.
+  // The changelog page validates the cookie with FastAPI before sending data.
   if (pathname.includes(".")) {
     return NextResponse.next();
   }

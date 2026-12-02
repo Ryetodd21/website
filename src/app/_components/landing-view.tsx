@@ -7,9 +7,7 @@ import {
   ArrowUpRight,
   ArrowUp,
   Lock,
-  GitBranch,
   Shield,
-  Code2,
   Cloud,
   Bell,
   MapPin,
@@ -35,38 +33,26 @@ const TOPIC_LINKS = [
   { label: "Tentang", href: "#tentang" },
   { label: "Sistem", href: "#sistem" },
   { label: "Cara Kerja", href: "#cara-kerja" },
-  { label: "Kontributor", href: "#kontributor" },
 ] as const;
-
-const CREATOR = {
-  name: "Muhammad Hary Bayu Risky",
-  role: "Pengembang utama",
-  affiliation: "Universitas Negeri Gorontalo",
-  githubHandle: "Ryetodd21",
-  githubUrl: "https://github.com/Ryetodd21",
-  avatarUrl: "https://avatars.githubusercontent.com/u/126993715?v=4",
-  bio:
-    "Mengembangkan Monitor UNG, dari aplikasi mahasiswa hingga dashboard staf. Berfokus pada pengalaman yang mudah digunakan dan data yang membantu pendampingan akademik.",
-};
 
 const UNG_LOGO = "/ung-logo.webp";
 
 const TENETS = [
   {
-    title: "Mulai dari persetujuan",
-    body: "Pengumpulan data mengikuti persetujuan dan izin aplikasi Android. Pelajari jenis data yang digunakan melalui kebijakan privasi sebelum mengaktifkan monitoring.",
+    title: "Pahami izin di ponsel",
+    body: "Akses penggunaan membantu aplikasi menghitung waktu layar. Izin lokasi memberi perkiraan posisi ponsel saat pengecekan jadwal kuliah.",
   },
   {
-    title: "Baca data dalam konteks",
-    body: "Waktu layar harian, penggunaan saat kuliah, dan lokasi kampus dibaca sebagai informasi yang berbeda. Lokasi bukan bukti kehadiran.",
+    title: "Bedakan satu hari dan satu kelas",
+    body: "Waktu layar harian sudah mencakup pemakaian saat kuliah. Jika ponsel dipakai 20 menit selama kelas, menit itu tidak perlu ditambahkan lagi ke total harian.",
   },
   {
-    title: "Dukung pendampingan",
-    body: "Kelompok perilaku membantu membuka percakapan dengan mahasiswa. Hasil analisis tidak menggantikan penilaian dosen atau menjelaskan seluruh kondisi belajar.",
+    title: "Periksa data yang tersedia",
+    body: "Riwayat yang masih kosong bisa berarti ponsel belum mengirim catatan. Periksa status sinkronisasi sebelum menyimpulkan tidak ada pemakaian.",
   },
   {
-    title: "Akses sesuai peran",
-    body: "Mahasiswa memakai aplikasi Android. Dosen dan admin memakai dashboard dengan akses data serta tindakan yang dibatasi sesuai kewenangan akun.",
+    title: "Beri ruang untuk cerita mahasiswa",
+    body: "Membaca bahan kuliah dan membalas pesan sama-sama menambah waktu layar. Mahasiswa dapat menjelaskan kegiatan di balik angka itu saat bimbingan.",
   },
 ] as const;
 
@@ -75,55 +61,45 @@ const PILLARS = [
     index: "01",
     indexColor: "text-success",
     role: "Mahasiswa · Aplikasi Android",
-    title: "Kenali kebiasaan digital",
-    body: "Lihat ringkasan penggunaan smartphone, jadwal kuliah, dan status sinkronisasi. Data dikumpulkan sesuai izin yang diberikan pada aplikasi.",
-    highlights: ["Jadwal kuliah", "Ringkasan penggunaan", "Histori sinkronisasi"],
+    title: "Lihat pemakaian per kelas",
+    body: "Cocokkan jadwal di Android dengan kuliah yang Anda ikuti. Buka ringkasan untuk membandingkan pemakaian ponsel selama dan di luar jam kelas.",
+    highlights: ["Jadwal saya", "Waktu layar", "Riwayat sinkronisasi"],
   },
   {
     index: "02",
     indexColor: "text-ink",
     role: "Dosen · Dashboard web",
-    title: "Dampingi dengan konteks",
-    body: "Baca tren aktivitas, jadwal, dan kelompok perilaku mahasiswa. Gunakan laporan serta AI Analisis untuk menyiapkan pertanyaan pendampingan yang lebih terarah.",
+    title: "Siapkan bahan bimbingan",
+    body: "Tinjau riwayat mahasiswa di jurusan Anda. Pilih program studi dan periode laporan untuk melihat kapan pola pemakaian berubah, lalu bahas perubahan itu bersama mahasiswa.",
     highlights: ["Pemantauan", "Laporan", "AI Analisis"],
   },
   {
     index: "03",
     indexColor: "text-info",
     role: "Admin · Pengelolaan sistem",
-    title: "Siapkan lingkungan belajar",
-    body: "Tinjau pendaftaran akun, kelola struktur akademik dan titik kampus, serta atur model analisis agar data dapat digunakan sesuai kebutuhan institusi.",
+    title: "Kelola akun dan jadwal",
+    body: "Tinjau pendaftaran, tetapkan program studi, dan kelola jadwal kuliah. Data ini menentukan jadwal yang muncul di aplikasi mahasiswa dan lingkup data yang dapat dilihat dosen.",
     highlights: ["Persetujuan akun", "Data akademik", "Model analisis"],
   },
 ] as const;
 
 const STEPS = [
-  { num: "01", title: "Daftar dan siapkan akun", body: "Pendaftaran mahasiswa dan dosen ditinjau admin. Setelah akun aktif, mahasiswa masuk ke aplikasi Android dan meninjau persetujuan serta izin monitoring." },
-  { num: "02", title: "Kumpulkan aktivitas belajar", body: "Aplikasi mencatat penggunaan smartphone, jumlah membuka kunci, dan lokasi sesuai izin. Jadwal kuliah memberi konteks waktu untuk membaca aktivitas." },
-  { num: "03", title: "Sinkronkan saat terhubung", body: "Data disimpan di perangkat sebelum dikirim. Antrean yang belum diakui server tetap menunggu untuk dicoba kembali saat koneksi tersedia." },
-  { num: "04", title: "Baca pola, bukan label tetap", body: "PCA dan K-Means membantu mengelompokkan pola aktivitas. Jumlah dan nama kelompok mengikuti model aktif; skor distraksi dibaca terpisah dari nomor kelompok." },
-  { num: "05", title: "Tentukan tindak lanjut", body: "Dosen membaca tren dan kelengkapan data melalui dashboard. Hasil analisis menjadi bahan diskusi, dengan tetap mempertimbangkan kondisi setiap mahasiswa." },
+  { num: "01", title: "Daftarkan akun", body: "Pilih peran mahasiswa atau dosen saat mendaftar. Setelah admin menyetujui akun, mahasiswa masuk di Android dan dosen masuk ke dashboard web." },
+  { num: "02", title: "Periksa jadwal dan izin", body: "Di Android, cocokkan hari dan jam kuliah dengan jadwal Anda. Jika ada kelas yang belum tercantum, ajukan jadwal dari aplikasi. Tinjau izin sebelum memulai pencatatan." },
+  { num: "03", title: "Buka ringkasan harian", body: "Lihat durasi layar dan berapa kali ponsel dibuka kuncinya. Penggunaan selama dua kelas pada hari yang sama dicatat terpisah, mengikuti jam kuliah WITA." },
+  { num: "04", title: "Periksa status kirim", body: "Saat ponsel tidak terhubung, catatan tetap tersimpan di perangkat. Setelah kembali daring, mahasiswa bisa menjalankan sinkronisasi manual atau menunggu jadwal kirim otomatis." },
+  { num: "05", title: "Bawa satu temuan ke bimbingan", body: "Pilih satu kelas atau periode yang menarik di laporan. Bandingkan catatan itu dengan pengalaman mahasiswa, lalu sepakati hal yang ingin dicoba pada pertemuan berikutnya." },
 ] as const;
 
 const FEATURES = [
-  { kind: "stream" as const,    title: "Aktivitas terbaru", desc: "Pantau data yang masuk, status koneksi, dan mahasiswa yang belum melakukan sinkronisasi." },
-  { kind: "cluster" as const,   title: "Kelompok perilaku", desc: "Lihat pola penggunaan berdasarkan model aktif tanpa menganggap nomor kelompok sebagai urutan risiko." },
-  { kind: "trend" as const,     title: "Tren dan laporan", desc: "Bandingkan waktu layar serta hasil pengelompokan antarperiode. Unduh laporan untuk peninjauan lebih lanjut." },
-  { kind: "ai" as const,        title: "AI Analisis", desc: "Ajukan pertanyaan tentang konteks data. Periksa kembali jawaban AI sebelum menggunakannya sebagai dasar tindak lanjut." },
-  { kind: "lock" as const,      title: "Akses terkelola", desc: "Persetujuan akun dan pembatasan peran menjaga agar tindakan administratif dilakukan oleh pengguna yang berwenang." },
-  { kind: "cloud" as const,     title: "Antrean saat offline", desc: "Aplikasi menyimpan data yang belum tersinkronisasi untuk dikirim kembali saat koneksi tersedia." },
-  { kind: "pin" as const,       title: "Konteks lokasi", desc: "Baca keterkaitan aktivitas dengan area kampus dan jadwal kuliah. Ketepatan lokasi bergantung pada izin serta perangkat." },
-  { kind: "bell" as const,      title: "Pengingat mahasiswa", desc: "Pengingat jadwal dan status monitoring membantu mahasiswa mengikuti aktivitas serta sinkronisasi aplikasi." },
-] as const;
-
-const THANKS = [
-  { handle: "dsshapr",      githubUrl: "https://github.com/dsshapr",       avatarUrl: "https://avatars.githubusercontent.com/dsshapr?v=4",         contribution: "Memperkenalkan lingkungan Linux dari awal hingga debugging server Linux dan host networking." },
-  { handle: "syrauff",      githubUrl: "https://github.com/syrauff",        avatarUrl: "https://avatars.githubusercontent.com/syrauff?v=4",         contribution: "Memperkenalkan environment pengembangan website dan machine learning yang jadi dasar sistem ini." },
-  { handle: "rajdeep-3305", githubUrl: "https://github.com/rajdeep-3305",   avatarUrl: "https://avatars.githubusercontent.com/rajdeep-3305?v=4",    contribution: "Membuat perangkat RubyX, devices bertenaga untuk development dan testing Android." },
-  { handle: "ramdanolii14", githubUrl: "https://github.com/ramdanolii14",   avatarUrl: "https://avatars.githubusercontent.com/ramdanolii14?v=4",    contribution: "Membantu environment pengembangan Android apps dan menjadi tester aplikasi di berbagai skenario." },
-  { handle: "rifqi1146",    githubUrl: "https://github.com/rifqi1146",      avatarUrl: "https://avatars.githubusercontent.com/rifqi1146?v=4",       contribution: "Referensi route AI chat dan fine-tuning model AI chat yang dipakai di fitur asisten sistem." },
-  { handle: "tiann",        githubUrl: "https://github.com/tiann",          avatarUrl: "https://avatars.githubusercontent.com/tiann?v=4",           contribution: "Membuat debugging aplikasi jauh lebih mudah lewat akses superuser (root) di perangkat Android." },
-  { handle: "DP-Hridayan",  githubUrl: "https://github.com/DP-Hridayan",    avatarUrl: "https://avatars.githubusercontent.com/DP-Hridayan?v=4",     contribution: "Membuat Ashellyou, alat yang mempermudah proses debugging selama pengembangan sistem." },
+  { kind: "stream" as const,    title: "Riwayat per kelas", desc: "Di dashboard, catatan diperbarui saat data masuk. Sinkronisasi ulang memperbarui catatan kelas yang sama; kelas lain tetap punya baris sendiri." },
+  { kind: "cluster" as const,   title: "Pola penggunaan", desc: "PCA dan K-Means mengelompokkan pola yang mirip. Nomor kelompok bukan peringkat; skor distraksi dihitung terpisah." },
+  { kind: "trend" as const,     title: "Laporan per periode", desc: "Bandingkan minggu kuliah, pilih program studi yang ingin ditinjau, lalu unduh laporan untuk dibahas saat bimbingan." },
+  { kind: "ai" as const,        title: "AI Analisis", desc: "Tanyakan, misalnya, pola apa yang tampak pada data minggu ini. Cocokkan jawaban AI dengan angka dalam laporan." },
+  { kind: "lock" as const,      title: "Akses sesuai peran", desc: "Mahasiswa melihat catatan sendiri di Android. Dosen meninjau mahasiswa di jurusannya, sedangkan admin mengelola akses akun." },
+  { kind: "cloud" as const,     title: "Catatan luring", desc: "Di aplikasi, status tertunda berarti catatan masih menunggu konfirmasi server. Mahasiswa dapat memeriksa statusnya di riwayat sinkronisasi." },
+  { kind: "pin" as const,       title: "Lokasi saat kuliah", desc: "Jika izin lokasi tersedia, aplikasi memeriksa perkiraan posisi ponsel terhadap area kampus. Hasil ini bukan bukti kehadiran di ruang kelas." },
+  { kind: "bell" as const,      title: "Pengingat jadwal", desc: "Mahasiswa dapat melihat jadwal berikutnya dan menerima pengingat kuliah di ponsel setelah mengizinkan notifikasi." },
 ] as const;
 
 // (FOOTER_NAV is reserved for future use; nav links are currently inlined
@@ -291,17 +267,12 @@ function FeatureIcon({ kind }: { kind: (typeof FEATURES)[number]["kind"] }) {
 // ─── Marquee strip — SAIC-pattern horizontal ticker ─────────────────────
 
 const MARQUEE_ITEMS = [
-  "PCA + K-Means",
-  "FastAPI",
-  "Next.js",
-  "Kotlin Compose",
-  "PostgreSQL",
-  "MQTT",
-  "Recharts",
-  "SQLCipher",
-  "REST + WebSocket",
-  "Real-time",
-  "JWT HttpOnly",
+  "Waktu layar harian",
+  "Jadwal kuliah",
+  "Pemakaian per kelas",
+  "Riwayat sinkronisasi",
+  "Laporan program studi",
+  "Bimbingan akademik",
 ] as const;
 
 function MarqueeStrip() {
@@ -310,10 +281,10 @@ function MarqueeStrip() {
   return (
     <div className="bg-ink py-6 sm:py-7 border-y border-paper/10">
       <Container>
-        <div className="marquee" aria-label="Teknologi pendukung">
+        <div className="marquee" aria-label="Topik Monitor UNG">
           <div className="marquee-track">
             {doubled.map((item, i) => (
-              <span key={i} className="marquee-item text-paper/85">
+              <span key={i} aria-hidden={i >= MARQUEE_ITEMS.length || undefined} className="marquee-item text-paper/85">
                 <span>{item}</span>
                 <span className="marquee-dot text-warning" aria-hidden="true" />
               </span>
@@ -386,22 +357,21 @@ function Hero() {
         <div className="grid sm:grid-cols-12 gap-6 mt-14">
           <Reveal delay={260} className="sm:col-span-7">
             <p className="text-base sm:text-lg text-ink/75 leading-relaxed max-w-xl">
-              Pahami kebiasaan digital, dukung proses belajar.
-              Monitor UNG menghubungkan aktivitas smartphone, jadwal kuliah, dan
-              konteks kampus agar mahasiswa serta dosen dapat menentukan langkah
-              pendampingan berdasarkan data.
+              Berapa banyak waktu layar Anda yang bertepatan dengan jam kuliah?
+              Monitor UNG membantu mahasiswa melihatnya di Android. Dosen dapat
+              memakai riwayat per kelas sebagai bahan bimbingan akademik.
             </p>
           </Reveal>
 
           <Reveal delay={320} className="sm:col-span-5">
             <div className="flex flex-col sm:items-end gap-3">
               <Link href="/login" className="editorial-cta">
-                Masuk Sistem
+                Masuk dashboard staf
                 <ArrowUpRight className="h-4 w-4" />
               </Link>
-              <a href="#sistem" className="editorial-ghost">
-                Pelajari Sistem
-              </a>
+              <Link href="/register" className="editorial-ghost">
+                Daftar sebagai mahasiswa atau dosen
+              </Link>
             </div>
           </Reveal>
         </div>
@@ -438,15 +408,16 @@ function Manifesto() {
 
         <Reveal delay={80}>
           <h2 className="display-sans text-4xl sm:text-5xl lg:text-6xl text-ink mt-6 leading-[0.95] max-w-4xl">
-            Pahami kebiasaan. <span className="display-italic">Dampingi proses belajar.</span>
+            Waktu layar perlu <span className="display-italic">konteks kuliah.</span>
           </h2>
         </Reveal>
 
         <Reveal delay={180} className="max-w-3xl mt-10">
           <p className="text-base sm:text-lg text-ink/80 leading-relaxed">
-            Angka penggunaan smartphone tidak menceritakan semuanya.
-            Monitor UNG membantu dosen melihat pola dan kelengkapan data sebelum
-            berdiskusi dengan mahasiswa tentang kebiasaan belajar mereka.
+            Dua mahasiswa bisa punya waktu layar harian yang sama. Yang satu banyak
+            memakai ponsel sebelum kelas, yang lain saat praktikum. Jadwal membantu
+            membedakan kapan pemakaian terjadi. Untuk memahami alasannya, tanyakan
+            kepada mahasiswa.
           </p>
         </Reveal>
 
@@ -481,10 +452,10 @@ function Manifesto() {
         <Reveal delay={300}>
           <div className="mt-16 sm:mt-24 max-w-3xl">
             <p className="display-italic text-3xl sm:text-4xl lg:text-5xl text-ink leading-[1.05]">
-              &ldquo;Data membuka percakapan. Pendampingan tetap melibatkan manusia.&rdquo;
+              &ldquo;Saat ponsel paling sering dipakai di kelas ini, apa yang sedang Anda kerjakan?&rdquo;
             </p>
             <p className="eyebrow-sm mt-6 text-ink/55">
-              Pendekatan Monitor UNG
+              Contoh pertanyaan saat bimbingan
             </p>
           </div>
         </Reveal>
@@ -505,15 +476,14 @@ function Architecture() {
 
         <Reveal delay={80}>
           <h2 className="display-sans text-4xl sm:text-5xl lg:text-6xl text-ink mt-6 leading-[0.95] max-w-4xl">
-            Satu sistem, tiga peran yang saling mendukung.
+            Siapa memakai Monitor UNG?
           </h2>
         </Reveal>
 
         <Reveal delay={180} className="max-w-3xl mt-8">
           <p className="text-base sm:text-lg text-ink/80 leading-relaxed">
-            Mahasiswa memahami aktivitasnya, dosen meninjau pola belajar,
-            dan admin menyiapkan data akademik. Setiap peran memiliki ruang kerja
-            serta kewenangannya sendiri.
+            Mulailah dari peran Anda. Mahasiswa menggunakan aplikasi Android
+            sehari-hari. Dosen dan admin mengakses dashboard melalui browser.
           </p>
         </Reveal>
 
@@ -613,14 +583,14 @@ function Features() {
 
         <Reveal delay={80}>
           <h2 className="display-sans text-4xl sm:text-5xl lg:text-6xl text-ink mt-6 leading-[0.95] max-w-4xl">
-            Sekilas kemampuan utama sistem.
+            Apa yang bisa dibaca dari catatan kuliah?
           </h2>
         </Reveal>
 
         <Reveal delay={180} className="max-w-3xl mt-8">
           <p className="text-base sm:text-lg text-ink/80 leading-relaxed">
-            Mulai dari ringkasan aktivitas hingga peninjauan laporan.
-            Periksa kelengkapan data dan konteks mahasiswa sebelum mengambil kesimpulan.
+            Mulai dari riwayat satu kelas. Untuk melihat apakah pola yang sama
+            muncul pada minggu lain, buka laporan dan pilih periodenya.
           </p>
         </Reveal>
 
@@ -662,13 +632,13 @@ function TechStack() {
     {
       label: "Backend",
       items: [
-        { name: "FastAPI",       url: "https://fastapi.tiangolo.com/" },
-        { name: "Python",        url: "https://www.python.org/" },
+        { name: "Rust",          url: "https://www.rust-lang.org/" },
+        { name: "Axum",          url: "https://docs.rs/axum/latest/axum/" },
+        { name: "sqlx",          url: "https://docs.rs/sqlx/latest/sqlx/" },
         { name: "PostgreSQL",    url: "https://www.postgresql.org/docs/" },
         { name: "Redis",         url: "https://redis.io/docs/" },
         { name: "MQTT Mosquitto",url: "https://mosquitto.org/documentation/" },
         { name: "WebSocket",     url: "https://developer.mozilla.org/docs/Web/API/WebSockets_API" },
-        { name: "scikit-learn",  url: "https://scikit-learn.org/stable/" },
       ],
     },
     {
@@ -705,11 +675,11 @@ function TechStack() {
     {
       label: "Security",
       items: [
-        { name: "JWT HttpOnly", url: "https://owasp.org/www-community/HttpOnly" },
-        { name: "bcrypt",       url: "https://en.wikipedia.org/wiki/Bcrypt" },
-        { name: "slowapi",      url: "https://slowapi.readthedocs.io/en/latest/" },
-        { name: "RBAC",         url: "https://en.wikipedia.org/wiki/Role-based_access_control" },
-        { name: "Biometric",    url: "https://developer.android.com/training/sign-in/biometric-auth" },
+        { name: "JWT HttpOnly",     url: "https://owasp.org/www-community/HttpOnly" },
+        { name: "bcrypt",           url: "https://en.wikipedia.org/wiki/Bcrypt" },
+        { name: "Redis Rate Limit", url: "https://redis.io/docs/" },
+        { name: "RBAC",             url: "https://en.wikipedia.org/wiki/Role-based_access_control" },
+        { name: "Biometric",        url: "https://developer.android.com/training/sign-in/biometric-auth" },
       ],
     },
   ];
@@ -765,116 +735,11 @@ function TechStack() {
   );
 }
 
-// ─── Team (brand tint) ───────────────────────────────────────────────────
-
-function Team() {
-  return (
-    <Section id="tim" bg="bg-section-brand">
-      <Container>
-        <Reveal>
-          <EyebrowLabel color="text-success">Tim Pengembang</EyebrowLabel>
-        </Reveal>
-
-        <Reveal delay={80} className="grid sm:grid-cols-12 gap-10 lg:gap-16 mt-10">
-          <div className="sm:col-span-4">
-            <Image
-              src={CREATOR.avatarUrl}
-              alt={`Foto ${CREATOR.name}`}
-              width={240}
-              height={240}
-              className="team-avatar w-full aspect-square object-cover"
-            />
-          </div>
-          <div className="sm:col-span-8">
-            <span className="eyebrow-sm text-ink">01 · Pengembang</span>
-            <h2 className="display-sans text-3xl sm:text-4xl lg:text-5xl text-ink mt-4 leading-tight">
-              {CREATOR.name}
-            </h2>
-            <p className="eyebrow mt-3">
-              {CREATOR.role} · {CREATOR.affiliation}
-            </p>
-            <p className="text-base sm:text-lg text-ink/80 leading-relaxed mt-8 max-w-2xl">
-              {CREATOR.bio}
-            </p>
-            <div className="flex flex-wrap gap-3 mt-10">
-              <a
-                href={CREATOR.githubUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="editorial-cta"
-              >
-                GitHub · @{CREATOR.githubHandle}
-                <ArrowUpRight className="h-4 w-4" />
-              </a>
-              <a href="#kontributor" className="editorial-ghost">
-                Lihat Kontributor
-              </a>
-            </div>
-          </div>
-        </Reveal>
-      </Container>
-    </Section>
-  );
-}
-
-// ─── Contributors (amber-light, 3+4 grid) ───────────────────────────────
-
-function Contributors() {
-  return (
-    <Section id="kontributor" bg="bg-section-amber">
-      <Container>
-        <Reveal>
-          <EyebrowLabel color="text-warning">Kontributor</EyebrowLabel>
-        </Reveal>
-
-        <Reveal delay={80} className="max-w-3xl mt-6">
-          <h2 className="display-sans text-3xl sm:text-4xl lg:text-5xl text-ink leading-tight">
-            Terima kasih atas bimbingan dan kontribusinya.
-          </h2>
-        </Reveal>
-
-        <div className="mt-12 sm:mt-16 grid sm:grid-cols-2 lg:grid-cols-4 gap-px bg-hairline border border-hairline">
-          {THANKS.map((p, i) => (
-            <Reveal
-              key={p.handle}
-              delay={i * 40}
-              className="contributor-card bg-section-amber p-6 sm:p-8 flex flex-col"
-            >
-              <Image
-                src={p.avatarUrl}
-                alt={`@${p.handle}`}
-                width={56}
-                height={56}
-                className="contributor-avatar h-14 w-14 rounded-full object-cover"
-              />
-              <span className="font-mono text-sm text-ink mt-4">
-                @{p.handle}
-              </span>
-              <p className="text-sm text-ink/80 leading-relaxed mt-3 flex-1">
-                {p.contribution}
-              </p>
-              <a
-                href={p.githubUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs eyebrow-sm text-warning mt-5 hover:text-ink transition-colors inline-flex items-center gap-1"
-              >
-                Kunjungi
-                <ArrowUpRight className="h-3 w-3" strokeWidth={2.25} />
-              </a>
-            </Reveal>
-          ))}
-        </div>
-      </Container>
-    </Section>
-  );
-}
-
 function LandingFooter() {
   // Footer sits on bg-section-ink (hardcoded dark slab). Use the
   // Wave 3 fix #11: read version from /api/status (hoisted here from
   // LandingView so the Footer can use the value too).
-  const version = useVersion("v0.22.0");
+  const version = useVersion("");
   const { profile: institution } = useInstitution();
   const instName = institution.universityName || "Universitas Negeri Gorontalo";
   // text-on-section-ink/* utilities instead of text-paper/* — in dark mode
@@ -896,9 +761,8 @@ function LandingFooter() {
               <span className="display-sans-uc text-base text-on-section-ink tracking-[0.12em]">Monitor UNG</span>
             </div>
             <p className="text-sm text-on-section-ink/70 leading-relaxed max-w-md">
-              Sistem monitoring distraksi belajar mahasiswa berbasis PCA &amp;
-              K-Means. Dikembangkan untuk kebutuhan riset dan akademik di
-              {instName}.
+              Catatan waktu layar dan jadwal kuliah untuk mendukung bimbingan
+              akademik di {instName}.
             </p>
             <address className="not-italic mt-8 text-xs text-on-section-ink/55 font-mono leading-relaxed">
               {instName}
@@ -937,12 +801,12 @@ function LandingFooter() {
             </div>
             <div>
               <span className="eyebrow-sm text-on-section-ink/45">Lainnya</span>
-              <a
-                href="/changelog"
+              <Link
+                href="/kontributor"
                 className="footer-nav-row text-on-section-ink/80 hover:text-on-section-ink"
               >
-                Changelog
-              </a>
+                Pengembang dan kontributor
+              </Link>
               <a
                 href="https://saic.edu"
                 target="_blank"
@@ -963,16 +827,6 @@ function LandingFooter() {
               Akademik &amp; Riset Internal
             </span>
             <span className="text-on-section-ink/20">·</span>
-            <a
-              href={CREATOR.githubUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs text-on-section-ink/55 hover:text-on-section-ink transition-colors"
-            >
-              <Code2 className="h-3.5 w-3.5 shrink-0" />
-              Profil Pengembang
-            </a>
-            <span className="text-on-section-ink/20">·</span>
             <Link
               href="/privacy"
               className="inline-flex items-center gap-1.5 text-xs text-on-section-ink/55 hover:text-on-section-ink transition-colors"
@@ -980,10 +834,10 @@ function LandingFooter() {
               <Lock className="h-3.5 w-3.5 shrink-0" />
               Kebijakan Privasi
             </Link>
-            <span className="text-on-section-ink/20">·</span>
-            <span className="text-xs text-on-section-ink/55 font-mono">
-              {version} · build 2026
-            </span>
+            {version && <>
+              <span className="text-on-section-ink/20">·</span>
+              <span className="text-xs text-on-section-ink/55 font-mono">Server {version}</span>
+            </>}
           </div>
         </div>
 
@@ -992,15 +846,6 @@ function LandingFooter() {
           <p className="text-xs text-on-section-ink/55">
             © 2026 {instName} · Sistem Monitoring Distraksi
           </p>
-          <a
-            href={CREATOR.githubUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs text-on-section-ink/55 hover:text-on-section-ink transition-colors"
-          >
-            <GitBranch className="h-3.5 w-3.5 shrink-0" />
-            Dikembangkan oleh {CREATOR.name}
-          </a>
         </div>
       </Container>
     </footer>
@@ -1021,8 +866,6 @@ export function LandingView() {
         <HowItWorks />
         <Features />
         <TechStack />
-        <Team />
-        <Contributors />
       </main>
       <LandingFooter />
       <ScrollToTop />

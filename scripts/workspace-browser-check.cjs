@@ -23,7 +23,9 @@ const fixtures = {
  '/api/students':{items:[],total:0,page:1,page_size:20,cluster_distribution:model.cluster_distribution,active_model_version:2},
  '/api/logs/history':[], '/api/users':[user],
  '/api/auth/devices':[{id:'synthetic-device',device_id:'browser-test',device_name:'Browser Uji',user_agent:'Synthetic browser',first_seen:'2026-11-13T08:00:00+08:00',last_seen:new Date().toISOString(),is_current:true}],
- '/api/status':{}, '/api/seed/status':{students_in_definition:0,students_in_db:0,logs_in_db:0,logs_from_seed:0,seed_data_ready:false},
+ '/api/status':{}, '/api/seed/status':{students_in_definition:0,students_in_db:0,logs_in_db:0,logs_from_seed:0,seed_data_ready:false,generate_enabled:false},
+ '/api/schedule-requests':{requests:[],total:0}, '/api/notifications':{items:[]},
+ '/api/models/config':{pca_n_components:2,kmeans_n_clusters:4,cluster_labels:{}}, '/api/models/training-progress':{active:false},
 };
 async function setup(page, state={}) {
  await page.route('**/api/**', async route=>{
@@ -48,7 +50,7 @@ async function visibleWithin(page, selector) {
  assert(box && box.x>=0 && box.y>=0 && box.x+box.width<=page.viewportSize().width+1 && box.y+box.height<=page.viewportSize().height+1, `Clipped: ${selector}`);
 }
 async function main() {
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined});
  try {
   const context=await browser.newContext({viewport:{width:1440,height:1000},bypassCSP:true,permissions:['clipboard-read','clipboard-write']});
   const page=await context.newPage();
@@ -56,7 +58,7 @@ async function main() {
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   const state={};await setup(page,state);
-  const routes=['dashboard','ai','monitoring','students','logs','reports','models','akademik','settings','profile','','login','register','privacy','changelog'];
+   const routes=['dashboard','ai','monitoring','students','logs','reports','models','akademik','settings','profile','','login','register','privacy','kontributor'];
   for(const route of routes) {
    await page.goto(`${base}/${route}`);
    await page.getByRole('main').waitFor();
@@ -93,12 +95,11 @@ async function main() {
       const title=page.getByRole('heading',{name:'Monitor UNG',exact:true});
       const geometry=await title.evaluate(el=>({height:el.getBoundingClientRect().height,fontSize:parseFloat(getComputedStyle(el).fontSize)}));
       assert(geometry.height<geometry.fontSize*2.6,`Compact hero title ${theme} ${width}`);
-      assert.equal(await page.locator('#tim svg rect').count(),0,'Team ornament removed');
+       assert.equal(await page.locator('#tim, #kontributor').count(),0,'Profiles belong on their own page');
+       assert.equal(await page.locator('a[href*="changelog"]').count(),0,'No public changelog link');
       await page.getByText('Ilustrasi aktivitas mahasiswa dan ringkasan staf',{exact:true}).waitFor();
       if([375,1440,1920].includes(width)) {
        await page.locator('main > section').first().screenshot({path:`${out}/landing-hero-${width}-${theme}.png`});
-       await page.locator('#tim').scrollIntoViewIfNeeded();await page.waitForTimeout(700);
-       await page.locator('#tim').screenshot({path:`${out}/landing-team-${width}-${theme}.png`});
        await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
       }
      }
@@ -106,6 +107,10 @@ async function main() {
     }
    }
    console.log(`PASS ${route}: 375/768/1024/1440, light/dark`);
+    if(route==='kontributor') {
+     assert.equal(await page.locator('main a[href^="https://github.com/"]').count(),8,'One developer and seven contributor credits');
+     await page.getByRole('heading',{name:'Pengembang dan kontributor',exact:true}).waitFor();
+    }
    if(route==='') {
     const title=page.getByRole('heading',{name:'Monitor UNG',exact:true});
     const before=await title.boundingBox();
@@ -113,11 +118,14 @@ async function main() {
     await page.waitForFunction(previous=>document.querySelector('h1 > span').innerText!==previous,word);
     const after=await title.boundingBox();
     assert(Math.abs(before.height-after.height)<1,'Language cycling must not change title height');
-    console.log('PASS landing: compact title 320-1920, stable language cycle, new SVG, removed team ornament');
+     console.log('PASS landing: compact title 320-1920, stable language cycle, profiles on separate page');
    }
    if(['dashboard','ai','students'].includes(route)) fs.writeFileSync(`${out}/${route}-accessibility.txt`,await page.locator('main').ariaSnapshot());
   }
-  await page.goto(`${base}/login`);
+   assert.equal((await page.goto(`${base}/changelog`)).status(),404,'Old public changelog is removed');
+   await page.goto(`${base}/dashboard/changelog`);
+   await page.waitForURL(`${base}/login`);
+   await page.goto(`${base}/login`);
   assert.equal(await page.locator('link[rel="preload"][as="font"]').count(),0,'Fonts load on demand instead of unused global preloads');
   for(const theme of ['light','dark']) {
    await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);

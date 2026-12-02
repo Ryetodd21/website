@@ -23,6 +23,7 @@ interface Message extends ChatMessage { usage?: ChatResponse["usage"]; model?: s
 
 export default function AIPage() {
   const context = useApiResource(getClusterContext);
+  const reloadContext = context.reload;
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
@@ -33,6 +34,13 @@ export default function AIPage() {
   const logRef = useRef<HTMLDivElement>(null);
   const alive = useRef(true);
   const isLoading = pendingMessage !== null;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleFilterChanged = () => reloadContext();
+    window.addEventListener("academic-filter-changed", handleFilterChanged);
+    return () => window.removeEventListener("academic-filter-changed", handleFilterChanged);
+  }, [reloadContext]);
 
   useEffect(() => {
     alive.current = true;

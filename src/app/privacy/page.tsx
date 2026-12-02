@@ -245,7 +245,7 @@ export default function PrivacyPage() {
             </ul>
           </Subsection>
 
-          <Subsection label="Di server (FastAPI + PostgreSQL)">
+          <Subsection label="Di server (Rust/Axum + PostgreSQL)">
             <ul className="space-y-1.5">
               <BulletRow>
                 <strong>Hanya HTTPS</strong> seluruh komunikasi ke{" "}
@@ -562,8 +562,8 @@ export default function PrivacyPage() {
               Pemberitahuan di aplikasi minimal 14 hari sebelum berlaku.
             </BulletRow>
             <BulletRow>
-              Ringkasan perubahan (<em>changelog</em>) ditampilkan di
-              halaman ini dengan versi baru.
+              Ringkasan perubahan kebijakan ditampilkan di halaman ini
+              bersama versi barunya.
             </BulletRow>
             <BulletRow>
               Versi sebelumnya diarsipkan dan dapat diminta melalui email.
@@ -618,12 +618,6 @@ export default function PrivacyPage() {
                 dapat direplikasi dengan atribusi.
               </p>
             </div>
-            <Link
-              href="/changelog"
-              className="editorial-ghost px-5 py-2.5 text-xs"
-            >
-              Changelog
-            </Link>
           </div>
         </Section>
       </main>

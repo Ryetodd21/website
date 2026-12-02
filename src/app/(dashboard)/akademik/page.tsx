@@ -74,6 +74,7 @@ import {
   type RequestAkademikType,
 } from "@/lib/api";
 import { t as L } from "@/lib/i18n";
+import { useUserProfile } from "@/lib/user-profile";
 
 // Hari dalam seminggu untuk jadwal. Senin=1, Minggu=7 (ISO).
 const DAYS_ID: { value: number; label: string }[] = [
@@ -146,6 +147,8 @@ function requestTypeLabel(t: RequestAkademikType): string {
 }
 
 export default function AkademikPage() {
+  const { profile } = useUserProfile();
+  const isAdmin = (profile.role || "").toLowerCase().trim() === "admin";
   const [mataKuliah, setMataKuliah] = useState<MataKuliah[]>([]);
   const [jadwal, setJadwal] = useState<JadwalMataKuliah[]>([]);
   const [requests, setRequests] = useState<RequestAkademik[]>([]);
@@ -207,15 +210,15 @@ export default function AkademikPage() {
         getJadwalMataKuliah({ include_inactive: true }, signal),
         getRequestAkademik({}, signal),
         getScheduleRequests({}, signal),
-        getProgramStudi({ signal }).catch(() => []),
+        getProgramStudi({ includeInactive: true, signal }).catch(() => []),
         getFakultas(true, signal).catch(() => []),
         getJurusan({ includeInactive: true, signal }).catch(() => []),
         getCampuses().catch(() => []),
       ]);
       setMataKuliah(mk);
       setJadwal(jdw);
-      setRequests(req);
-      setSchedRequests(sreq.requests);
+      setRequests(Array.isArray(req) ? req : []);
+      setSchedRequests(Array.isArray(sreq?.requests) ? sreq.requests : []);
       setProdiList(prodi);
       setFakultasList(fk);
       setJurusanList(jr);
@@ -267,14 +270,16 @@ export default function AkademikPage() {
     }
   }
   async function removeFk(f: Fakultas) {
-    if (!confirm(`Hapus fakultas "${f.name}"? Jurusan dan program studi di dalamnya akan ikut terhapus.`)) return;
+    if (!confirm(`Hapus atau nonaktifkan fakultas "${f.name}"?`)) return;
     try {
-      await deleteFakultas(f.id);
-      setFakultasList((prev) => prev.filter((x) => x.id !== f.id));
-      const orphanedJrIds = new Set(jurusanList.filter((j) => j.fakultas_id === f.id).map((j) => j.id));
-      setJurusanList((prev) => prev.filter((j) => j.fakultas_id !== f.id));
-      setProdiList((prev) => prev.filter((p) => !(p.jurusan_id && orphanedJrIds.has(p.jurusan_id))));
-      toast.success("Fakultas dihapus");
+      const res = await deleteFakultas(f.id);
+      if (res?.detail) {
+        setFakultasList((prev) => prev.map((x) => (x.id === f.id ? { ...x, is_active: false } : x)));
+        toast.success("Fakultas dinonaktifkan karena masih memiliki jurusan");
+      } else {
+        setFakultasList((prev) => prev.filter((x) => x.id !== f.id));
+        toast.success("Fakultas dihapus");
+      }
     } catch (err) {
       toast.error(`Gagal: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -320,12 +325,16 @@ export default function AkademikPage() {
     }
   }
   async function removeJr(j: Jurusan) {
-    if (!confirm(`Hapus jurusan "${j.name}"? Program studi di dalamnya akan kehilangan induk.`)) return;
+    if (!confirm(`Hapus atau nonaktifkan jurusan "${j.name}"?`)) return;
     try {
-      await deleteJurusan(j.id);
-      setJurusanList((prev) => prev.filter((x) => x.id !== j.id));
-      setProdiList((prev) => prev.map((p) => (p.jurusan_id === j.id ? { ...p, jurusan_id: null } : p)));
-      toast.success("Jurusan dihapus");
+      const res = await deleteJurusan(j.id);
+      if (res?.detail) {
+        setJurusanList((prev) => prev.map((x) => (x.id === j.id ? { ...x, is_active: false } : x)));
+        toast.success("Jurusan dinonaktifkan karena masih memiliki program studi");
+      } else {
+        setJurusanList((prev) => prev.filter((x) => x.id !== j.id));
+        toast.success("Jurusan dihapus");
+      }
     } catch (err) {
       toast.error(`Gagal: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -367,11 +376,16 @@ export default function AkademikPage() {
     }
   }
   async function removePd(p: ProgramStudi) {
-    if (!confirm(`Hapus program studi "${p.name}"?`)) return;
+    if (!confirm(`Hapus atau nonaktifkan program studi "${p.name}"?`)) return;
     try {
-      await deleteProgramStudi(p.id);
-      setProdiList((prev) => prev.filter((x) => x.id !== p.id));
-      toast.success("Program studi dihapus");
+      const res = await deleteProgramStudi(p.id);
+      if (res?.detail) {
+        setProdiList((prev) => prev.map((x) => (x.id === p.id ? { ...x, is_active: false } : x)));
+        toast.success("Program studi dinonaktifkan karena masih dipakai mahasiswa/mata kuliah");
+      } else {
+        setProdiList((prev) => prev.filter((x) => x.id !== p.id));
+        toast.success("Program studi dihapus");
+      }
     } catch (err) {
       toast.error(`Gagal menghapus: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -434,7 +448,7 @@ export default function AkademikPage() {
     const payload: MataKuliahInput = {
       code: e.code.trim().toUpperCase(),
       name: e.name.trim(),
-      sks: Number(e.sks) || 0,
+      sks: Number(e.sks) || 2,
       semester: Number(e.semester) || 1,
       program_studi_id: e.program_studi_id,
       campus_id: e.campus_id.trim(),
@@ -458,15 +472,16 @@ export default function AkademikPage() {
     }
   }
   async function removeMk(m: MataKuliah) {
-    if (!confirm(`Hapus mata kuliah ${m.code} - ${m.name}? Jadwal terkait akan ikut terhapus.`)) {
+    if (!confirm(`Nonaktifkan mata kuliah ${m.code} - ${m.name}? Jadwal terkait akan ikut dinonaktifkan.`)) {
       return;
     }
     try {
       await deleteMataKuliah(m.id);
-      setMataKuliah((prev) => prev.filter((x) => x.id !== m.id));
-      toast.success("Mata kuliah dihapus");
+      setMataKuliah((prev) => prev.map((x) => (x.id === m.id ? { ...x, is_active: false } : x)));
+      setJadwal((prev) => prev.map((j) => (j.mata_kuliah_id === m.id ? { ...j, is_active: false } : j)));
+      toast.success("Mata kuliah dan jadwal terkait dinonaktifkan");
     } catch (err) {
-      toast.error(`Gagal menghapus: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Gagal menonaktifkan: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   async function toggleMkActive(m: MataKuliah) {
@@ -609,9 +624,32 @@ export default function AkademikPage() {
     try {
       const updated = await reviewScheduleRequest(req.id, action, notes);
       setSchedRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      toast.success(action === "approve" ? "Jadwal disetujui dan dibuat" : "Request jadwal ditolak");
+      if (action === "approve") {
+        // Approval publishes into the prodi master schedule; reload sections
+        // 02/03 so the new course and slot appear without a full page reload.
+        await refreshMasterSchedule();
+        toast.success(
+          updated.published_to_master
+            ? "Jadwal disetujui dan dipublikasikan ke Jadwal Mata Kuliah prodi"
+            : "Jadwal disetujui, tetapi belum bisa dipublikasikan ke jadwal prodi (lengkapi prodi/kampus mahasiswa)"
+        );
+      } else {
+        toast.success("Request jadwal ditolak");
+      }
     } catch (err) {
       toast.error(`Gagal memperbarui: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  async function refreshMasterSchedule() {
+    try {
+      const [mk, jdw] = await Promise.all([
+        getMataKuliah({ include_inactive: true }),
+        getJadwalMataKuliah({ include_inactive: true }),
+      ]);
+      setMataKuliah(mk);
+      setJadwal(jdw);
+    } catch {
+      // Approval already succeeded; the next page load reloads these lists.
     }
   }
 
@@ -649,12 +687,14 @@ export default function AkademikPage() {
           title={L.akademik.sectionAkademikTitle}
           sub={L.akademik.sectionAkademikSub}
           right={
-            <div className="flex items-center gap-2">
-              <button type="button" className="editorial-cta" onClick={openFkNew}>
-                <Save className="h-3.5 w-3.5" />
-                {L.dialog.tambahFakultas}
-              </button>
-            </div>
+            isAdmin ? (
+              <div className="flex items-center gap-2">
+                <button type="button" className="editorial-cta" onClick={openFkNew}>
+                  <Save className="h-3.5 w-3.5" />
+                  {L.dialog.tambahFakultas}
+                </button>
+              </div>
+            ) : undefined
           }
         />
         <div className="border-t border-hairline">
@@ -696,18 +736,20 @@ export default function AkademikPage() {
                           <div className="text-[11px] text-ink/55 mt-0.5">{fk.description}</div>
                         )}
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button type="button" onClick={() => openFkEdit(fk)} className="editorial-ghost text-[11px]">
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void removeFk(fk)}
-                          className="editorial-ghost text-[11px] text-destructive"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      {isAdmin && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button type="button" onClick={() => openFkEdit(fk)} className="editorial-ghost text-[11px]">
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void removeFk(fk)}
+                            className="editorial-ghost text-[11px] text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-3 ml-3 pl-4 border-l border-hairline space-y-3">
@@ -751,20 +793,24 @@ export default function AkademikPage() {
                                 <span className="eyebrow-sm text-ink/40 tabular-nums mr-1">
                                   {ps.length} prodi
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => openJrEdit(j)}
-                                  className="editorial-ghost text-[11px]"
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void removeJr(j)}
-                                  className="editorial-ghost text-[11px] text-destructive"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {isAdmin && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openJrEdit(j)}
+                                      className="editorial-ghost text-[11px]"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void removeJr(j)}
+                                      className="editorial-ghost text-[11px] text-destructive"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </div>
 
@@ -792,71 +838,126 @@ export default function AkademikPage() {
                                         </span>
                                       )}
                                     </div>
-                                    <div className="flex items-center gap-1 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => openPdEdit(p)}
-                                        className="editorial-ghost text-[11px]"
-                                      >
-                                        Edit
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => void removePd(p)}
-                                        className="editorial-ghost text-[11px] text-destructive"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
-                                    </div>
+                                    {isAdmin && (
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => openPdEdit(p)}
+                                          className="editorial-ghost text-[11px]"
+                                        >
+                                          Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void removePd(p)}
+                                          className="editorial-ghost text-[11px] text-destructive"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      </div>
+                                    )}
                                   </div>
                                 ))}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPdDialog({
-                                      open: true,
-                                      editing: {
-                                        id: "",
-                                        code: "",
-                                        name: "",
-                                        description: "",
-                                        is_active: true,
-                                        jurusan_id: j.id,
-                                      } as ProgramStudi,
-                                    });
-                                  }}
-                                  className="editorial-ghost text-[11px]"
-                                >
-                                  {L.label.tambahProdi}
-                                </button>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPdDialog({
+                                        open: true,
+                                        editing: {
+                                          id: "",
+                                          code: "",
+                                          name: "",
+                                          description: "",
+                                          is_active: true,
+                                          jurusan_id: j.id,
+                                        } as ProgramStudi,
+                                      });
+                                    }}
+                                    className="editorial-ghost text-[11px]"
+                                  >
+                                    {L.label.tambahProdi}
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
                         );
                       })}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setJrDialog({
-                            open: true,
-                            editing: {
-                              id: "",
-                              code: "",
-                              name: "",
-                              description: "",
-                              fakultas_id: fk.id,
-                              is_active: true,
-                            } as Jurusan,
-                          });
-                        }}
-                        className="editorial-ghost text-[11px]"
-                      >
-                        {L.label.tambahJurusan}
-                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setJrDialog({
+                              open: true,
+                              editing: {
+                                id: "",
+                                code: "",
+                                name: "",
+                                description: "",
+                                fakultas_id: fk.id,
+                                is_active: true,
+                              } as Jurusan,
+                            });
+                          }}
+                          className="editorial-ghost text-[11px]"
+                        >
+                          {L.label.tambahJurusan}
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
               })}
+              {(() => {
+                const orphanProdis = prodiList.filter((p) => !p.jurusan_id);
+                if (orphanProdis.length === 0) return null;
+                return (
+                  <div className="px-5 py-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <span className="eyebrow-sm text-ink/45">Program Studi Tanpa Jurusan</span>
+                        <div className="text-[11px] text-ink/55 mt-0.5">
+                          Prodi berikut belum terhubung ke jurusan manapun. Klik Edit untuk memetakan.
+                        </div>
+                      </div>
+                      <span className="eyebrow-sm text-ink/40 tabular-nums shrink-0">
+                        {orphanProdis.length} prodi
+                      </span>
+                    </div>
+                    <div className="mt-3 ml-3 pl-4 border-l border-hairline space-y-1.5">
+                      {orphanProdis.map((p) => (
+                        <div key={p.id} className="flex items-center justify-between gap-3 py-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="eyebrow-sm text-ink/45">Prodi</span>
+                            <span className="font-mono text-[11px] text-ink/55 shrink-0">{p.code}</span>
+                            <span className="text-sm text-ink truncate">{p.name}</span>
+                            {!p.is_active && (
+                              <span className="text-[10px] uppercase tracking-[0.18em] text-ink/45 shrink-0">
+                                non-aktif
+                              </span>
+                            )}
+                          </div>
+                          {isAdmin && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button type="button" onClick={() => openPdEdit(p)} className="editorial-ghost text-[11px]">
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void removePd(p)}
+                                className="editorial-ghost text-[11px] text-destructive"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1134,7 +1235,7 @@ export default function AkademikPage() {
         <SectionHeader
           number="05"
           title="Request Jadwal Mahasiswa"
-          sub="Pengajuan jadwal yang dikirim dari aplikasi Android. Setujui untuk membuat baris jadwal mahasiswa."
+          sub="Pengajuan jadwal yang dikirim dari aplikasi Android. Setujui untuk membuat baris jadwal mahasiswa sekaligus mempublikasikannya ke Jadwal Mata Kuliah prodi, agar terbaca mahasiswa lain di Android dan website."
           right={
             <StatusBadge
               type={pendingSchedCount > 0 ? "warning" : "completed"}
@@ -1272,8 +1373,8 @@ export default function AkademikPage() {
                   <input
                     className="editorial-input w-full"
                     type="number"
-                    min={0}
-                    max={24}
+                    min={1}
+                    max={8}
                     value={mkDialog.editing.sks}
                     onChange={(e) =>
                       setMkDialog({

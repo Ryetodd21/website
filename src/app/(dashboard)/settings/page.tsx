@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GlassCard, SectionHeader, StatusBadge } from "@/components/metrics";
 import { PageHeader } from "@/components/metrics/page-header";
 import {
@@ -53,6 +54,8 @@ import {
   createCampus,
   deleteCampus,
   getCampuses,
+  getSystemStatus,
+  type SystemStatus,
   updateCampus,
   User,
   UserInput,
@@ -67,7 +70,6 @@ import {
   type ProgramStudi,
   getFakultas,
   getJurusan,
-  updateInstitutionSettings,
   type Jurusan,
   type Fakultas,
 } from "@/lib/api";
@@ -93,6 +95,7 @@ const TABS: { key: TabKey; label: string; eyebrow: string; adminOnly?: boolean }
 
 export default function SettingsPage() {
   const { profile } = useUserProfile();
+  const { isLoaded: institutionLoaded } = useInstitution();
   const role = (profile.role || "").toLowerCase().trim();
   const isAdmin = role === "admin";
 
@@ -183,7 +186,7 @@ export default function SettingsPage() {
 
         {/* Content — single editorial panel per tab */}
         <div className="min-w-0">
-          {tab === "institution"   && <InstitutionTab />}
+          {tab === "institution"   && <InstitutionTab key={institutionLoaded ? "loaded" : "loading"} />}
           {tab === "campuses"      && <CampusTab />}
           {tab === "users"         && <UsersTab />}
           {tab === "security"      && isAdmin && <SecurityTab />}
@@ -267,6 +270,20 @@ function NotificationsTab({
 // ─── Security tab ────────────────────────────────────────────────────────
 
 function SecurityTab() {
+  const [security, setSecurity] = useState<SystemStatus["security"]>(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getSystemStatus()
+      .then((st) => {
+        if (!cancelled) setSecurity(st.security);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <GlassCard>
       <SectionHeader
@@ -303,7 +320,7 @@ function SecurityTab() {
             </button>
           </div>
           <p className="text-[10px] text-ink/45 mt-2">
-            Minimal 32 karakter. Jika diubah, semua token aktif akan di-revoke.
+            Minimal {security?.jwt_secret_min_length ?? 16} karakter. Jika diubah, semua token aktif akan di-revoke.
           </p>
         </div>
 
@@ -312,8 +329,8 @@ function SecurityTab() {
         <div>
           <label className="eyebrow block mb-2">Token Expiry</label>
           <div className="flex items-center gap-3">
-            <span className="editorial-input font-mono max-w-[8rem] flex items-center px-3 py-2 text-ink/55 cursor-not-allowed">
-              —
+            <span className="editorial-input font-mono max-w-[8rem] flex items-center px-3 py-2 text-ink/75 cursor-not-allowed">
+              {security ? `${security.access_token_expire_minutes} menit` : "—"}
             </span>
             <span className="text-sm text-ink/55">dikelola server</span>
           </div>
@@ -327,8 +344,8 @@ function SecurityTab() {
         <div>
           <label className="eyebrow block mb-2">Kedaluwarsa Token Penyegar</label>
           <div className="flex items-center gap-3">
-            <span className="editorial-input font-mono max-w-[8rem] flex items-center px-3 py-2 text-ink/55 cursor-not-allowed">
-              —
+            <span className="editorial-input font-mono max-w-[8rem] flex items-center px-3 py-2 text-ink/75 cursor-not-allowed">
+              {security ? `${security.refresh_token_expire_days} hari` : "—"}
             </span>
             <span className="text-sm text-ink/55">dikelola server</span>
           </div>
@@ -385,11 +402,10 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
 // Dosen can only register mahasiswa accounts — admin/dosen promotion is admin-only.
 // Mirrors the backend gate in app/routers/users.py:create_user which requires
 // `role in ("admin", "dosen")` to use this endpoint.
-function availableRoleOptions(currentRole: UserRole): { value: UserRole; label: string }[] {
+function availableRoleOptions(currentRole: UserRole, editingRole?: UserRole): { value: UserRole; label: string }[] {
   if (currentRole === "admin") return ROLE_OPTIONS;
-  // Dosen: cannot create admin accounts (only admin role can manage roles at that level)
-  // Cannot create another dosen (admin-only) — only "mahasiswa".
-  return ROLE_OPTIONS.filter((r) => r.value === "mahasiswa" || r.value === currentRole);
+  // Dosen can only create mahasiswa; keep editingRole visible when editing an existing record.
+  return ROLE_OPTIONS.filter((r) => r.value === "mahasiswa" || (editingRole && r.value === editingRole));
 }
 
 function roleLabel(role: string) {
@@ -470,13 +486,14 @@ const MAX_USERS_PER_TAB = 15;
 interface UsersTableProps {
   rows: User[];
   loading: boolean;
+  canManage: boolean;
   openEdit: (u: User) => void;
   toggleActive: (u: User, active: boolean) => void | Promise<void>;
   remove: (u: User) => Promise<void>;
   emptyLabel: string;
 }
 
-function UsersTable({ rows, loading, openEdit, toggleActive, remove, emptyLabel }: UsersTableProps) {
+function UsersTable({ rows, loading, canManage, openEdit, toggleActive, remove, emptyLabel }: UsersTableProps) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const filtered = useMemo(() => {
@@ -544,13 +561,13 @@ function UsersTable({ rows, loading, openEdit, toggleActive, remove, emptyLabel 
               <TableHead className="eyebrow-sm text-ink/45">NIP / NIM</TableHead>
               <TableHead className="eyebrow-sm text-ink/45">Peran</TableHead>
               <TableHead className="eyebrow-sm text-ink/45">Status</TableHead>
-              <TableHead className="eyebrow-sm text-ink/45 text-right">Aksi</TableHead>
+              {canManage && <TableHead className="eyebrow-sm text-ink/45 text-right">Aksi</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
             {visible.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-center py-8 text-sm text-ink/55">
+                <TableCell colSpan={canManage ? 7 : 6} className="text-center py-8 text-sm text-ink/55">
                   {emptyLabel}
                 </TableCell>
               </TableRow>
@@ -583,29 +600,38 @@ function UsersTable({ rows, loading, openEdit, toggleActive, remove, emptyLabel 
                     />
                   </TableCell>
                   <TableCell>
-                    <Switch
-                      checked={u.is_active}
-                      onCheckedChange={(v) => void toggleActive(u, v)}
-                    />
+                    {canManage ? (
+                      <Switch
+                        checked={u.is_active}
+                        onCheckedChange={(v) => void toggleActive(u, v)}
+                      />
+                    ) : (
+                      <StatusBadge
+                        type={u.is_active ? "active" : "inactive"}
+                        label={u.is_active ? "Aktif" : "Non-aktif"}
+                      />
+                    )}
                   </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(u)}
-                        className="editorial-ghost text-[11px]"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void remove(u)}
-                        className="editorial-ghost text-[11px] text-destructive hover:text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </TableCell>
+                  {canManage && (
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(u)}
+                          className="editorial-ghost text-[11px]"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void remove(u)}
+                          className="editorial-ghost text-[11px] text-destructive hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))
             )}
@@ -655,6 +681,7 @@ function UsersTab() {
   const [showGenerated, setShowGenerated] = useState<{ pwd: string; username: string } | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [prodiList, setProdiList] = useState<ProgramStudi[]>([]);
+  const [jurusanList, setJurusanList] = useState<Jurusan[]>([]);
   const [showProdiDialog, setShowProdiDialog] = useState(false);
 
   // Pull the current viewer's role from the shared profile context so we can
@@ -674,15 +701,28 @@ function UsersTab() {
     void getProgramStudi({ signal: ctrl.signal })
       .then(list => { if (!ctrl.signal.aborted) setProdiList(list); })
       .catch(() => { if (!ctrl.signal.aborted) setProdiList([]); });
+    void getJurusan({ signal: ctrl.signal })
+      .then(list => { if (!ctrl.signal.aborted) setJurusanList(list); })
+      .catch(() => { if (!ctrl.signal.aborted) setJurusanList([]); });
     return () => ctrl.abort();
   }, []);
 
   function openNew() {
-    setEditing({ ...EMPTY_USER });
+    setEditing({ ...EMPTY_USER, role: isAdmin ? "dosen" : "mahasiswa" });
     setOpen(true);
   }
 
   function openEdit(u: User) {
+    const rawJur = (u.jurusan || "").trim();
+    const key = rawJur.toLowerCase();
+    const matchedProdi = prodiList.find(
+      (p) => p.id.toLowerCase() === key || p.code.toLowerCase() === key || p.name.toLowerCase() === key,
+    );
+    const matchedJurusan = !matchedProdi && isAdmin
+      ? jurusanList.find(
+          (j) => j.id.toLowerCase() === key || j.code.toLowerCase() === key || j.name.toLowerCase() === key,
+        )
+      : undefined;
     setEditing({
       id: u.id,
       username: u.username,
@@ -690,7 +730,7 @@ function UsersTab() {
       password: "",
       full_name: u.full_name,
       jabatan: u.jabatan,
-      jurusan: u.jurusan,
+      jurusan: matchedProdi?.name ?? matchedJurusan?.name ?? rawJur,
       nip: u.nip,
       role: u.role,
       is_active: u.is_active,
@@ -707,6 +747,10 @@ function UsersTab() {
     if (!editing) return;
     if (!editing.username.trim() || !editing.email.trim()) {
       toast.error("Username dan email wajib diisi");
+      return;
+    }
+    if (!editing.jurusan.trim()) {
+      toast.error("Jurusan / Program Studi wajib dipilih");
       return;
     }
     if (!editing.id && !editing.password) {
@@ -836,36 +880,52 @@ function UsersTab() {
         </div>
       )}
 
-      <Tabs>
-        <TabsList className="mx-5 mt-2 border-b border-hairline bg-transparent p-0 gap-0">
-          <TabsTrigger value="staff" icon={<Shield className="h-3.5 w-3.5" />}>
-            Dosen &amp; Admin
-          </TabsTrigger>
-          <TabsTrigger value="students" icon={<GraduationCap className="h-3.5 w-3.5" />}>
-            Mahasiswa
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="staff">
-          <UsersTable
-            rows={users.filter((u) => u.role === "admin" || u.role === "dosen")}
-            loading={loading}
-            openEdit={openEdit}
-            toggleActive={toggleActive}
-            remove={remove}
-            emptyLabel="Belum ada akun dosen/admin."
-          />
-        </TabsContent>
-        <TabsContent value="students">
-          <UsersTable
-            rows={users.filter((u) => u.role === "mahasiswa")}
-            loading={loading}
-            openEdit={openEdit}
-            toggleActive={toggleActive}
-            remove={remove}
-            emptyLabel="Belum ada akun mahasiswa."
-          />
-        </TabsContent>
-      </Tabs>
+      {isAdmin ? (
+        <Tabs defaultValue="staff">
+          <TabsList variant="line" className="mx-5 mt-2 border-b border-hairline w-auto justify-start">
+            <TabsTrigger value="staff" className="gap-2 text-xs flex-none">
+              <Shield className="h-3.5 w-3.5" />
+              Dosen &amp; Admin
+            </TabsTrigger>
+            <TabsTrigger value="students" className="gap-2 text-xs flex-none">
+              <GraduationCap className="h-3.5 w-3.5" />
+              Mahasiswa
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="staff">
+            <UsersTable
+              rows={users.filter((u) => u.role === "admin" || u.role === "dosen")}
+              loading={loading}
+              canManage={true}
+              openEdit={openEdit}
+              toggleActive={toggleActive}
+              remove={remove}
+              emptyLabel="Belum ada akun dosen/admin."
+            />
+          </TabsContent>
+          <TabsContent value="students">
+            <UsersTable
+              rows={users.filter((u) => u.role === "mahasiswa")}
+              loading={loading}
+              canManage={true}
+              openEdit={openEdit}
+              toggleActive={toggleActive}
+              remove={remove}
+              emptyLabel="Belum ada akun mahasiswa."
+            />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        <UsersTable
+          rows={users.filter((u) => u.role === "mahasiswa")}
+          loading={loading}
+          canManage={false}
+          openEdit={openEdit}
+          toggleActive={toggleActive}
+          remove={remove}
+          emptyLabel="Belum ada akun mahasiswa di jurusan Anda."
+        />
+      )}
 
       {/* Create/Edit dialog */}
       <Dialog
@@ -984,7 +1044,7 @@ function UsersTab() {
                       onChange={(e) => setEditing({ ...editing, role: e.target.value as UserRole })}
                       className="editorial-input"
                     >
-                      {availableRoleOptions(role as UserRole).map((r) => (
+                      {availableRoleOptions(role as UserRole, editing.id ? editing.role : undefined).map((r) => (
                         <option key={r.value} value={r.value}>
                           {r.label}
                         </option>
@@ -1010,7 +1070,7 @@ function UsersTab() {
                           type={showPassword ? "text" : "password"}
                           value={editing.password}
                           onChange={(e) => setEditing({ ...editing, password: e.target.value })}
-                          placeholder={editing.id ? "Kosongkan jika tidak diubah" : "Min. 6 karakter"}
+                          placeholder={editing.id ? "Kosongkan jika tidak diubah" : "Min. 8 karakter"}
                           className="editorial-input font-mono pr-9"
                         />
                         <button
@@ -1028,7 +1088,7 @@ function UsersTab() {
                           title="Generate password acak"
                           onClick={() => {
                             const pwd = randomPassword();
-                            setEditing({ ...editing, password: pwd });
+                            setEditing({ ...editing, password: pwd, confirmPassword: pwd });
                             setShowPassword(true);
                           }}
                           className="editorial-ghost shrink-0"
@@ -1104,9 +1164,12 @@ function UsersTab() {
                     </p>
                   </div>
                   <div className="col-span-4">
-                    <label className="eyebrow block mb-1.5">Jurusan / Prodi</label>
+                    <label className="eyebrow block mb-1.5">
+                      Jurusan / Prodi <span className="text-ink">*</span>
+                    </label>
                     <select
                       value={editing.jurusan}
+                      required
                       onChange={async (e) => {
                         const v = e.target.value;
                         if (v === "__add_new__") {
@@ -1117,16 +1180,34 @@ function UsersTab() {
                       }}
                       className="editorial-input w-full"
                     >
-                      <option value="">Pilih program studi</option>
-                      {prodiList.map((p) => (
-                        <option key={p.id} value={p.name}>
-                          {p.code}, {p.name}
-                        </option>
-                      ))}
-                      <option value="__add_new__">+ Tambah Prodi Baru…</option>
+                      <option value="">Pilih jurusan / program studi</option>
+                      {editing.jurusan &&
+                        !prodiList.some((p) => p.name === editing.jurusan) &&
+                        !(isAdmin && jurusanList.some((j) => j.name === editing.jurusan)) && (
+                          <option value={editing.jurusan}>{editing.jurusan}</option>
+                        )}
+                      {prodiList.length > 0 && (
+                        <optgroup label="Program Studi">
+                          {prodiList.map((p) => (
+                            <option key={p.id} value={p.name}>
+                              {p.code}, {p.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {isAdmin && jurusanList.length > 0 && (
+                        <optgroup label="Jurusan">
+                          {jurusanList.map((j) => (
+                            <option key={j.id} value={j.name}>
+                              {j.code}, {j.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {isAdmin && <option value="__add_new__">+ Tambah Prodi Baru…</option>}
                     </select>
                     <p className="text-[10px] text-ink/45 mt-1.5">
-                      Pilih dari daftar atau tambah baru (admin only)
+                      {isAdmin ? "Wajib pilih dari daftar atau tambah baru (admin only)" : "Wajib pilih program studi di jurusan Anda"}
                     </p>
                   </div>
                   <div className="col-span-4">
@@ -1193,13 +1274,14 @@ function UsersTab() {
               const fd = new FormData(e.currentTarget);
               const code = String(fd.get("code") || "").trim().toUpperCase();
               const name = String(fd.get("name") || "").trim();
+              const jurusanId = String(fd.get("jurusan_id") || "").trim();
               const description = String(fd.get("description") || "").trim();
-              if (!code || !name) {
-                toast.error("Code dan nama wajib diisi");
+              if (!code || !name || !jurusanId) {
+                toast.error("Code, nama, dan jurusan wajib diisi");
                 return;
               }
               try {
-                const created = await createProgramStudi({ code, name, description });
+                const created = await createProgramStudi({ code, name, description, jurusan_id: jurusanId });
                 setProdiList((prev) => [...prev, created]);
                 setEditing((cur) => (cur ? { ...cur, jurusan: created.name } : cur));
                 toast.success(`Prodi ${created.code} ditambahkan`);
@@ -1211,6 +1293,26 @@ function UsersTab() {
               }
             }}
           >
+            <div>
+              <label className="eyebrow block mb-1.5">
+                Jurusan <span className="text-ink">*</span>
+              </label>
+              <select
+                name="jurusan_id"
+                required
+                defaultValue=""
+                className="editorial-input w-full"
+              >
+                <option value="">Pilih jurusan induk</option>
+                {jurusanList
+                  .filter((j) => j.is_active)
+                  .map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.code} · {j.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
             <div>
               <label className="eyebrow block mb-1.5">Code (singkat)</label>
               <input
@@ -1259,66 +1361,6 @@ function UsersTab() {
   );
 }
 
-// ─── Minimal Tabs (editorial underline) — local copy to avoid shadcn Tabs chrome
-
-function Tabs({ children }: { children: React.ReactNode }) {
-  return <div>{children}</div>;
-}
-
-function TabsList({ children, className }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div className={cn("flex items-center gap-6", className)} role="tablist">
-      {children}
-    </div>
-  );
-}
-
-function TabsTrigger({
-  value,
-  children,
-  icon,
-}: {
-  value: string;
-  children: React.ReactNode;
-  icon?: React.ReactNode;
-}) {
-  // Active state is tracked via data attributes so siblings can read each other.
-  return (
-    <button
-      type="button"
-      role="tab"
-      data-tab={value}
-      onClick={(e) => {
-        const root = (e.currentTarget.closest("[role='tablist']") as HTMLElement | null)?.parentElement;
-        if (!root) return;
-        root.querySelectorAll("[role='tab']").forEach((el) => el.setAttribute("data-state", "inactive"));
-        e.currentTarget.setAttribute("data-state", "active");
-        // Hide/show panels
-        root.querySelectorAll("[data-tabpanel]").forEach((p) => {
-          (p as HTMLElement).hidden = p.getAttribute("data-tabpanel") !== value;
-        });
-      }}
-      className={cn(
-        "group/tab flex items-center gap-2 py-2 text-xs font-medium border-b-2 -mb-px transition-colors",
-        "data-[state=active]:text-ink data-[state=active]:border-primary",
-        "data-[state=inactive]:text-ink/55 data-[state=inactive]:border-transparent hover:text-ink"
-      )}
-      data-state="inactive"
-    >
-      {icon}
-      <span>{children}</span>
-    </button>
-  );
-}
-
-function TabsContent({ value, children }: { value: string; children: React.ReactNode }) {
-  return (
-    <div role="tabpanel" data-tabpanel={value} hidden={value !== "staff"}>
-      {children}
-    </div>
-  );
-}
-
 // ─── Institution tab ─────────────────────────────────────────────────────
 
 function InstitutionTab() {
@@ -1343,19 +1385,22 @@ function InstitutionTab() {
       if (!faculty.trim() || !program.trim()) {
         throw new Error("Fakultas dan program studi wajib dipilih");
       }
-      setProfile({
+      await setProfile({
         ...profile,
         faculty: faculty.trim(),
         program: program.trim(),
         timeZone: timeZone.trim() || "WITA (UTC+8)",
       });
-      await updateInstitutionSettings({
-        faculty: faculty.trim(),
-        program: program.trim(),
-        time_zone: timeZone.trim() || "WITA (UTC+8)",
-      });
     },
-    { successMessage: "Profil institusi disimpan", onSuccess: () => resetDirty() },
+    {
+      successMessage: "Profil institusi disimpan",
+      onSuccess: () =>
+        resetDirty({
+          faculty: faculty.trim(),
+          program: program.trim(),
+          timeZone: timeZone.trim() || "WITA (UTC+8)",
+        }),
+    },
   );
 
   // Dropdown data
@@ -1527,7 +1572,7 @@ function InstitutionTab() {
           )}
           <button
             type="button"
-            onClick={() => doSave()}
+            onClick={() => { void doSave().catch(() => {}); }}
             disabled={isSaving || loading}
             className="editorial-cta disabled:opacity-50"
           >
@@ -1544,9 +1589,13 @@ function InstitutionTab() {
 
 interface EditableCampus extends CampusInput {
   id?: string;
+  latText?: string;
+  lngText?: string;
 }
 
 function CampusTab() {
+  const { profile } = useUserProfile();
+  const isAdmin = (profile.role || "").toLowerCase().trim() === "admin";
   const [campuses, setCampuses] = useState<Campus[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -1556,20 +1605,24 @@ function CampusTab() {
     async () => {
       if (!editing) return;
       if (!editing.name.trim()) throw new Error("Nama titik wajib diisi");
+      const lat = Number(editing.latText ?? editing.latitude);
+      const lng = Number(editing.lngText ?? editing.longitude);
       if (
-        Number.isNaN(editing.latitude) ||
-        Number.isNaN(editing.longitude) ||
-        editing.latitude < -90 ||
-        editing.latitude > 90 ||
-        editing.longitude < -180 ||
-        editing.longitude > 180
+        (editing.latText !== undefined && editing.latText.trim() === "") ||
+        (editing.lngText !== undefined && editing.lngText.trim() === "") ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180
       ) {
         throw new Error("Koordinat tidak valid");
       }
       const payload: CampusInput = {
         name: editing.name.trim(),
-        latitude: Number(editing.latitude),
-        longitude: Number(editing.longitude),
+        latitude: lat,
+        longitude: lng,
         radius_meters: Number(editing.radius_meters) || 200,
       };
       if (editing.id) {
@@ -1607,6 +1660,8 @@ function CampusTab() {
       name: "",
       latitude: DEFAULT_CENTER.lat,
       longitude: DEFAULT_CENTER.lng,
+      latText: String(DEFAULT_CENTER.lat),
+      lngText: String(DEFAULT_CENTER.lng),
       radius_meters: 200,
     });
     setOpen(true);
@@ -1618,6 +1673,8 @@ function CampusTab() {
       name: c.name,
       latitude: c.latitude,
       longitude: c.longitude,
+      latText: String(c.latitude),
+      lngText: String(c.longitude),
       radius_meters: c.radius_meters,
     });
     setOpen(true);
@@ -1653,8 +1710,8 @@ function CampusTab() {
       <SectionHeader
         number="02"
         title="Titik Koordinat Kampus"
-        sub="Atur titik GPS untuk deteksi lokasi mahasiswa, klik langsung pada peta"
-        right={
+        sub={isAdmin ? "Atur titik GPS untuk deteksi lokasi mahasiswa, klik langsung pada peta" : "Titik GPS kampus yang dipakai deteksi lokasi mahasiswa (dikelola admin)"}
+        right={isAdmin ? (
           <Dialog
             open={open}
             onOpenChange={(o) => {
@@ -1696,7 +1753,7 @@ function CampusTab() {
                         marker={{ lat: editing.latitude, lng: editing.longitude }}
                         onMove={(lat, lng) =>
                           setEditing((prev) =>
-                            prev ? { ...prev, latitude: lat, longitude: lng } : prev
+                            prev ? { ...prev, latitude: lat, longitude: lng, latText: lat.toFixed(6), lngText: lng.toFixed(6) } : prev
                           )
                         }
                         className="h-96 border border-hairline"
@@ -1725,12 +1782,22 @@ function CampusTab() {
                         <input
                           type="number"
                           step="any"
-                          value={editing.latitude}
-                          onChange={(e) =>
+                          value={editing.latText ?? String(editing.latitude)}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const parsed = Number(raw);
                             setEditing((p) =>
-                              p ? { ...p, latitude: Number(e.target.value) } : p
-                            )
-                          }
+                              p
+                                ? {
+                                    ...p,
+                                    latText: raw,
+                                    ...(raw.trim() !== "" && Number.isFinite(parsed)
+                                      ? { latitude: parsed }
+                                      : {}),
+                                  }
+                                : p
+                            );
+                          }}
                           className="editorial-input font-mono"
                         />
                       </div>
@@ -1739,12 +1806,22 @@ function CampusTab() {
                         <input
                           type="number"
                           step="any"
-                          value={editing.longitude}
-                          onChange={(e) =>
+                          value={editing.lngText ?? String(editing.longitude)}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const parsed = Number(raw);
                             setEditing((p) =>
-                              p ? { ...p, longitude: Number(e.target.value) } : p
-                            )
-                          }
+                              p
+                                ? {
+                                    ...p,
+                                    lngText: raw,
+                                    ...(raw.trim() !== "" && Number.isFinite(parsed)
+                                      ? { longitude: parsed }
+                                      : {}),
+                                  }
+                                : p
+                            );
+                          }}
                           className="editorial-input font-mono"
                         />
                       </div>
@@ -1756,7 +1833,7 @@ function CampusTab() {
                           Radius Deteksi: <span className="font-mono text-ink">{editing.radius_meters}m</span>
                         </label>
                         <span className="text-[10px] text-ink/55">
-                          {Math.round(editing.radius_meters / 100) / 10} ha
+                          {((Math.PI * editing.radius_meters * editing.radius_meters) / 10000).toFixed(2)} ha
                         </span>
                       </div>
                       <input
@@ -1782,7 +1859,8 @@ function CampusTab() {
 
                     <div className="border border-hairline px-3 py-2 text-[11px] font-mono text-ink/55">
                       <span className="text-ink">●</span>{" "}
-                      {editing.latitude.toFixed(6)}, {editing.longitude.toFixed(6)}
+                      {Number.isFinite(editing.latitude) ? editing.latitude.toFixed(6) : "—"},{" "}
+                      {Number.isFinite(editing.longitude) ? editing.longitude.toFixed(6) : "—"}
                       <span className="ml-2 text-ink/45">
                         (radius {editing.radius_meters}m)
                       </span>
@@ -1817,7 +1895,7 @@ function CampusTab() {
                 <button
                   type="button"
                   disabled={isSaving}
-                  onClick={() => doSave()}
+                  onClick={() => { void doSave().catch(() => {}); }}
                   className="editorial-cta"
                 >
                   {isSaving ? (
@@ -1830,7 +1908,7 @@ function CampusTab() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
-        }
+        ) : undefined}
       />
       <div className="border-t border-hairline">
         {loading ? (
@@ -1847,7 +1925,7 @@ function CampusTab() {
                 <TableHead className="eyebrow-sm text-ink/45">Longitude</TableHead>
                 <TableHead className="eyebrow-sm text-ink/45 text-right">Radius (m)</TableHead>
                 <TableHead className="eyebrow-sm text-ink/45">Status</TableHead>
-                <TableHead className="eyebrow-sm text-ink/45 text-right">Aksi</TableHead>
+                {isAdmin && <TableHead className="eyebrow-sm text-ink/45 text-right">Aksi</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1868,35 +1946,44 @@ function CampusTab() {
                   <TableCell className="font-mono text-sm">{c.longitude.toFixed(6)}</TableCell>
                   <TableCell className="text-right font-mono text-sm">{c.radius_meters}m</TableCell>
                   <TableCell>
-                    <Switch
-                      checked={c.is_active}
-                      onCheckedChange={(v) => void toggleActive(c, v)}
-                    />
+                    {isAdmin ? (
+                      <Switch
+                        checked={c.is_active}
+                        onCheckedChange={(v) => void toggleActive(c, v)}
+                      />
+                    ) : (
+                      <StatusBadge
+                        type={c.is_active ? "active" : "inactive"}
+                        label={c.is_active ? "Aktif" : "Non-aktif"}
+                      />
+                    )}
                   </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(c)}
-                        className="editorial-ghost text-[11px]"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void remove(c)}
-                        className="editorial-ghost text-[11px] text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </TableCell>
+                  {isAdmin && (
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(c)}
+                          className="editorial-ghost text-[11px]"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void remove(c)}
+                          className="editorial-ghost text-[11px] text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
               {campuses.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-sm text-ink/55">
-                    Belum ada titik kampus. Klik &ldquo;Tambah Titik&rdquo; untuk membuat koordinat baru.
+                  <TableCell colSpan={isAdmin ? 6 : 5} className="text-center py-8 text-sm text-ink/55">
+                    Belum ada titik kampus.
                   </TableCell>
                 </TableRow>
               )}

@@ -128,7 +128,7 @@ export default function ReportsPage() {
       const geofenceDays = period === "daily" ? CHART_LIMIT.daily
         : period === "weekly" ? CHART_LIMIT.weekly * 7 : CHART_LIMIT.monthly * 30;
       const [screen, clusters, report, presence, detail] = await Promise.all([
-        getScreenTimeTrends(CHART_LIMIT[period], signal),
+        getScreenTimeTrends(geofenceDays, signal),
         getClusterTrends(period, CHART_LIMIT[period], signal),
         getReport({ period, start_date: startDate, end_date: endDate,
           cluster: clusterFilter === "all" ? undefined : Number(clusterFilter), signal }),
@@ -166,7 +166,7 @@ export default function ReportsPage() {
     };
   }, [loadData]);
 
-  const avgScreenTime = reportData?.avg_screen_time
+  const avgScreenTime = reportData?.avg_screen_time != null
     ? `${Math.floor(reportData.avg_screen_time / 60)}j ${Math.round(reportData.avg_screen_time % 60)}m`
     : "kosong";
 
@@ -195,9 +195,9 @@ export default function ReportsPage() {
   const monthShort = ["", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
   function formatRecapLabel(t: ClusterTrend): string {
     if (period === "daily" && (t as ClusterTrend & { start_date?: string }).start_date) {
-      const d = new Date((t as ClusterTrend & { start_date: string }).start_date);
-      if (!Number.isNaN(d.getTime())) {
-        return `${String(d.getDate()).padStart(2, "0")} ${monthShort[d.getMonth() + 1]}`;
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((t as ClusterTrend & { start_date: string }).start_date);
+      if (m) {
+        return `${m[3]} ${monthShort[Number(m[2])]}`;
       }
     }
     return t.label;
@@ -410,12 +410,9 @@ export default function ReportsPage() {
                   <div className="space-y-1.5">
                     <FilterChipBar
                       label="Klaster"
-                      chips={[
-                        { id: "all", label: "Semua" },
-                        ...Object.entries(clusterLabels).map(([id, label]) => ({ id, label })),
-                      ]}
+                      chips={Object.entries(clusterLabels).map(([id, label]) => ({ id, label }))}
                       active={clusterFilter !== "all" ? [clusterFilter] : []}
-                      onToggle={(id) => setClusterFilter(id as typeof clusterFilter)}
+                      onToggle={(id) => setClusterFilter((prev) => (prev === id ? "all" : id))}
                       onClear={() => setClusterFilter("all")}
                     />
                   </div>
@@ -510,7 +507,7 @@ export default function ReportsPage() {
                   <SectionHeader
                     number="02"
                     title="Waktu Layar"
-                    sub={`Rata-rata menit per ${period === "daily" ? "hari" : period === "weekly" ? "minggu" : "bulan"}`}
+                    sub={`Rata-rata menit harian (${period === "daily" ? "7" : period === "weekly" ? "28" : "90"} hari terakhir)`}
                   />
                   <div className="px-5 pb-5">
                     {screenChartData.length > 0 ? (

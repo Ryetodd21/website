@@ -20,9 +20,21 @@ import {
   Plus,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { triggerTraining, activateModel, apiFetch, getSeedStatus, generateSeedData, clearSeedData, type SeedStatus } from "@/lib/api";
+import {
+  triggerTraining,
+  activateModel,
+  apiFetch,
+  getModelConfig,
+  getTrainingProgress,
+  getSeedStatus,
+  generateSeedData,
+  clearSeedData,
+  type ModelVersion,
+  type SeedStatus,
+} from "@/lib/api";
 import { CLUSTER_POINTS_LIMIT, MODEL_TRAINING_POLL_MS, MODEL_TRAINING_COMPLETE_DELAY_MS } from "@/lib/limits";
 import { clusterPalette } from "@/lib/palette";
+import { useUserProfile } from "@/lib/user-profile";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 // Note: Badge is no longer used for the ML config display — replaced with
@@ -55,27 +67,9 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { Switch } from "@/components/ui/switch";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-
-interface ModelVersion {
-  id: string;
-  version_number: number;
-  training_date: string;
-  dataset_size: number;
-  is_active: boolean;
-  status: "training" | "completed" | "failed";
-  pca_n_components: number;
-  kmeans_n_clusters: number;
-  silhouette_score: number | null;
-  inertia: number | null;
-  train_size: number | null;
-  test_size: number | null;
-  cluster_distribution: Record<string, number>;
-  cluster_labels: Record<string, string>;
-}
 
 interface ClusterPoint {
   student_id: string;
@@ -211,7 +205,10 @@ function TrainingProgressCard({
 
   const phases = ["Memuat Data", "Preprocessing", "PCA Fitting", "K-Means"];
   const steps = ["load", "preprocess", "pca", "kmeans"];
-  const currentStep = steps.indexOf(progress.phase.toLowerCase().replace(/ /g, "_"));
+  const isComplete = progress.phase.toLowerCase() === "complete" || progress.progress >= 100;
+  const currentStep = isComplete
+    ? steps.length
+    : steps.indexOf(progress.phase.toLowerCase().replace(/ /g, "_"));
 
   return (
     <div className="editorial-panel border-l-2 border-l-warning p-5 animate-fade-up">
@@ -222,7 +219,7 @@ function TrainingProgressCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <p className="display-sans text-base text-ink leading-tight">
-              Training Sedang Berlangsung
+              {isComplete ? "Training Selesai" : "Training Sedang Berlangsung"}
             </p>
             <span className="eyebrow-sm text-warning gap-1 inline-flex items-center">
               <Zap className="h-3 w-3" />
@@ -239,7 +236,7 @@ function TrainingProgressCard({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-ink/85">
-              {phases[Math.max(0, currentStep)]}
+              {isComplete ? "Selesai" : phases[Math.max(0, currentStep)]}
             </span>
             <span className="font-mono text-ink/55">
               {progress.progress}%
@@ -290,6 +287,8 @@ function TrainingProgressCard({
 // ─── Main Component ──────────────────────────────────────────────────────────
 
 export default function ModelsPage() {
+  const { profile } = useUserProfile();
+  const isAdmin = (profile.role || "").toLowerCase().trim() === "admin";
   const [models, setModels] = useState<ModelVersion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -297,12 +296,10 @@ export default function ModelsPage() {
   const [trainingProgress, setTrainingProgress] = useState<TrainingProgress | null>(null);
   const [pcaComponents, setPcaComponents] = useState(2);
   const [kClusters, setKClusters] = useState(3);
-  const [indicators, setIndicators] = useState(featureIndicators);
   const [connected, setConnected] = useState(false);
   const [clusterPoints, setClusterPoints] = useState<ClusterPoint[]>([]);
   const [loadingPoints, setLoadingPoints] = useState(false);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollingStartRef = useRef<number>(0);
   const [statusFilter, setStatusFilter] = useState<"all" | "completed" | "failed" | "training">("all");
 
   const { key: sortKey, dir: sortDir, toggle: toggleSort, sorted: sortedVersions } = useSort<ModelVersion>("version_number", "desc");
@@ -310,7 +307,7 @@ export default function ModelsPage() {
   const activeModel = models.find((v) => v.is_active && v.status === "completed");
   const activeModelId = activeModel?.id;
 
-  async function loadModels(signal?: AbortSignal) {
+  const loadModels = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
@@ -322,7 +319,7 @@ export default function ModelsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   function startPolling() {
     // Round 29 audit P1: defensive — clear any existing interval before
@@ -334,29 +331,46 @@ export default function ModelsPage() {
       clearInterval(pollingRef.current);
       pollingRef.current = null;
     }
-    pollingStartRef.current = Date.now();
     pollingRef.current = setInterval(async () => {
       try {
-        const data = await apiFetch<ModelVersion[]>("/api/models/history");
+        const [data, liveProg] = await Promise.all([
+          apiFetch<ModelVersion[]>("/api/models/history"),
+          getTrainingProgress().catch(() => ({ active: false as const })),
+        ]);
         setModels(data);
         const training = data.find((v) => v.status === "training");
         if (!training) {
           stopPolling();
           setTraining(false);
+          const latest = data[0];
+          if (latest?.status === "failed") {
+            setTrainingProgress(null);
+            toast.error(
+              latest.error_message
+                ? `Training gagal: ${latest.error_message}`
+                : "Training model gagal. Periksa log atau kecukupan data."
+            );
+          } else {
+            setTrainingProgress({
+              phase: "complete",
+              progress: 100,
+              message: "Training selesai!",
+              eta_seconds: null,
+            });
+            toast.success("Training model selesai!");
+          }
+        } else if (liveProg.active && liveProg.phase) {
           setTrainingProgress({
-            phase: "complete",
-            progress: 100,
-            message: "Training selesai!",
+            phase: liveProg.phase,
+            progress: liveProg.progress ?? 50,
+            message: liveProg.message ?? `Model v${training.version_number} sedang dilatih...`,
             eta_seconds: null,
           });
-          toast.success("Training model selesai!");
         } else {
-          const elapsed = Math.floor((Date.now() - pollingStartRef.current) / 1000);
-          const progress = Math.min(95, Math.floor(elapsed / 3));
           setTrainingProgress({
-            phase: progress < 25 ? "load" : progress < 50 ? "preprocess" : progress < 80 ? "pca" : "kmeans",
-            progress,
-            message: `Model v${training.version_number} sedang dilatih...`,
+            phase: "load",
+            progress: 10,
+            message: `Model v${training.version_number} dalam antrean worker...`,
             eta_seconds: null,
           });
         }
@@ -394,15 +408,29 @@ export default function ModelsPage() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    // Initial model list load on mount — setState happens inside loadModels
-    // (async), not synchronously here.
+    // Initial model list load on mount.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadModels(ctrl.signal);
+    void loadModels(ctrl.signal);
     return () => {
       ctrl.abort();
       stopPolling();
     };
-  }, []);
+  }, [loadModels]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const ctrl = new AbortController();
+    void getModelConfig(ctrl.signal)
+      .then((cfg) => {
+        if (ctrl.signal.aborted) return;
+        if (cfg.pca_n_components) setPcaComponents(cfg.pca_n_components);
+        if (cfg.kmeans_n_clusters) setKClusters(cfg.kmeans_n_clusters);
+      })
+      .catch(() => {
+        // Keep defaults if config endpoint is temporarily unreachable.
+      });
+    return () => ctrl.abort();
+  }, [isAdmin]);
 
   useEffect(() => {
     if (!activeModelId) return;
@@ -435,7 +463,6 @@ export default function ModelsPage() {
       message: "Memulai training model...",
       eta_seconds: null,
     });
-    pollingStartRef.current = Date.now();
     try {
       const result = await triggerTraining({
         pca_n_components: pcaComponents,
@@ -461,12 +488,12 @@ export default function ModelsPage() {
     }
   }
 
-  function handleTrainingComplete() {
+  const handleTrainingComplete = useCallback(() => {
     setTrainingProgress(null);
     setTraining(false);
     stopPolling();
-    loadModels();
-  }
+    void loadModels();
+  }, [loadModels]);
 
   async function saveConfig() {
     // Auto-generate labels per K and send them with the config so the
@@ -489,12 +516,6 @@ export default function ModelsPage() {
     }
   }
 
-  const toggleIndicator = useCallback((id: string) => {
-    setIndicators((prev) =>
-      prev.map((ind) => (ind.id === id ? { ...ind, enabled: !ind.enabled } : ind))
-    );
-  }, []);
-
   const totalRecords = activeModel?.dataset_size ?? 0;
 
   return (
@@ -515,10 +536,12 @@ export default function ModelsPage() {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <StatusBadge type={connected ? "active" : "inactive"} label={connected ? "Terhubung" : "Terputus"} />
-          <Button size="sm" onClick={runTraining} disabled={training} className="gap-1.5 h-8 rounded-none">
-            {training ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            {training ? "Training..." : "Jalankan Training"}
-          </Button>
+          {isAdmin && (
+            <Button size="sm" onClick={runTraining} disabled={training} className="gap-1.5 h-8 rounded-none">
+              {training ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              {training ? "Training..." : "Jalankan Training"}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -568,7 +591,11 @@ export default function ModelsPage() {
               icon={TrendingUp}
               label="Silhouette Score"
               value={activeModel?.silhouette_score != null ? activeModel.silhouette_score.toFixed(4) : "kosong"}
-              sub="Kualitas clustering"
+              sub={
+                activeModel?.holdout_silhouette != null
+                  ? `Holdout ${activeModel.holdout_silhouette.toFixed(4)}`
+                  : "Kualitas clustering"
+              }
               badge={activeModel?.silhouette_score && activeModel.silhouette_score > 0.4 ? "Baik" : "Standar"}
               badgeType={activeModel?.silhouette_score && activeModel.silhouette_score > 0.4 ? "completed" : "active"}
               number="03"
@@ -639,7 +666,7 @@ export default function ModelsPage() {
                               <span className="font-mono text-sm font-semibold text-ink tabular-nums">{pcaComponents}</span>
                             </span>
                           </div>
-                          <Select value={String(pcaComponents)} onValueChange={(v) => v && setPcaComponents(Number(v))}>
+                          <Select value={String(pcaComponents)} onValueChange={(v) => v && setPcaComponents(Number(v))} disabled={!isAdmin}>
                             <SelectTrigger><SelectValue /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value="2">2D, Scatter 2D</SelectItem>
@@ -658,7 +685,7 @@ export default function ModelsPage() {
                               <span className="font-mono text-sm font-semibold text-ink tabular-nums">{kClusters}</span>
                             </span>
                           </div>
-                          <Select value={String(kClusters)} onValueChange={(v) => v && setKClusters(Number(v))}>
+                          <Select value={String(kClusters)} onValueChange={(v) => v && setKClusters(Number(v))} disabled={!isAdmin}>
                             <SelectTrigger><SelectValue /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value="2">2 Klaster</SelectItem>
@@ -669,13 +696,19 @@ export default function ModelsPage() {
                           </Select>
                         </div>
                         <Separator />
-                        <div className="flex gap-2">
-                          <Button className="flex-1" onClick={saveConfig} variant="outline">Simpan</Button>
-                          <Button className="flex-1" onClick={runTraining} disabled={training}>
-                            {training ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-                            {training ? "Melatih..." : "Latih"}
-                          </Button>
-                        </div>
+                        {isAdmin ? (
+                          <div className="flex gap-2">
+                            <Button className="flex-1" onClick={saveConfig} variant="outline">Simpan</Button>
+                            <Button className="flex-1" onClick={runTraining} disabled={training}>
+                              {training ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
+                              {training ? "Melatih..." : "Latih"}
+                            </Button>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-ink/55">
+                            Konfigurasi dan pelatihan model dikelola oleh admin (mode baca saja).
+                          </p>
+                        )}
                       </div>
                     </GlassCard>
                   </div>
@@ -685,20 +718,21 @@ export default function ModelsPage() {
                       <SectionHeader
                         number="02"
                         title="Indikator Fitur"
-                        sub="Fitur yang dipakai dalam clustering"
+                        sub="Fitur tetap yang dipakai pipeline clustering"
                       />
                       <div className="px-5 py-5 space-y-3">
-                        {indicators.map((ind) => (
+                        {featureIndicators.map((ind) => (
                           <div key={ind.id} className="flex items-center justify-between">
-                            <Label className="text-sm cursor-pointer" onClick={() => toggleIndicator(ind.id)}>
-                              {ind.label}
-                            </Label>
-                            <Switch checked={ind.enabled} onCheckedChange={() => toggleIndicator(ind.id)} />
+                            <Label className="text-sm text-ink">{ind.label}</Label>
+                            <span className="eyebrow-sm text-success inline-flex items-center gap-1.5">
+                              <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
+                              Aktif
+                            </span>
                           </div>
                         ))}
                         <Separator />
                         <p className="text-[10px] text-ink/55">
-                          {indicators.filter((i) => i.enabled).length}/{indicators.length} indikator aktif
+                          {featureIndicators.filter((i) => i.enabled).length}/{featureIndicators.length} indikator aktif (read-only)
                         </p>
                       </div>
                     </GlassCard>
@@ -830,13 +864,16 @@ export default function ModelsPage() {
                         <FilterChipBar
                           label="Status"
                           chips={[
-                            { id: "all", label: "Semua" },
                             { id: "completed", label: "Berhasil", accent: "oklch(0.55 0.14 175)" },
                             { id: "failed", label: "Gagal", accent: "oklch(0.55 0.22 340)" },
                             { id: "training", label: "Pending", accent: "oklch(0.72 0.16 80)" },
                           ]}
                           active={statusFilter !== "all" ? [statusFilter] : []}
-                          onToggle={(id) => setStatusFilter(id as typeof statusFilter)}
+                          onToggle={(id) =>
+                            setStatusFilter((prev) =>
+                              prev === id ? "all" : (id as typeof statusFilter)
+                            )
+                          }
                           onClear={() => setStatusFilter("all")}
                           className="mb-4"
                         />
@@ -879,6 +916,7 @@ export default function ModelsPage() {
                                 {new Date(m.training_date).toLocaleString("id-ID", {
                                   day: "numeric", month: "short", year: "numeric",
                                   hour: "2-digit", minute: "2-digit",
+                                  timeZone: "Asia/Makassar",
                                 })}
                               </TableCell>
                               <TableCell>
@@ -886,7 +924,14 @@ export default function ModelsPage() {
                                   <StatusBadge type="completed" label="Completed" />
                                 )}
                                 {m.status === "failed" && (
-                                  <StatusBadge type="failed" label="Failed" />
+                                  <div className="space-y-1">
+                                    <StatusBadge type="failed" label="Failed" />
+                                    {m.error_message && (
+                                      <p className="text-[11px] text-destructive/80 max-w-xs leading-snug">
+                                        {m.error_message}
+                                      </p>
+                                    )}
+                                  </div>
                                 )}
                                 {m.status === "training" && (
                                   <StatusBadge type="active" label="Melatih" />
@@ -896,7 +941,12 @@ export default function ModelsPage() {
                                 {m.status === "completed" ? m.dataset_size.toLocaleString() : "kosong"}
                               </TableCell>
                               <TableCell className="text-right font-mono text-sm">
-                                {m.silhouette_score?.toFixed(4) ?? "kosong"}
+                                <div>{m.silhouette_score?.toFixed(4) ?? "kosong"}</div>
+                                {m.holdout_silhouette != null && (
+                                  <div className="text-[10px] text-ink/45">
+                                    holdout {m.holdout_silhouette.toFixed(4)}
+                                  </div>
+                                )}
                               </TableCell>
                               <TableCell className="text-right font-mono text-sm">
                                 {m.inertia?.toFixed(0) ?? "kosong"}
@@ -905,7 +955,7 @@ export default function ModelsPage() {
                                 {m.pca_n_components}D / {m.kmeans_n_clusters}
                               </TableCell>
                               <TableCell>
-                                {!m.is_active && m.status === "completed" && (
+                                {isAdmin && !m.is_active && m.status === "completed" && (
                                   <Button variant="ghost" size="sm" className="h-7 text-xs"
                                     onClick={async () => {
                                       try {
@@ -992,7 +1042,7 @@ export default function ModelsPage() {
                           </div>
                           {Object.entries(activeModel.cluster_distribution ?? {}).map(([k, count]) => {
                             const label = activeModel.cluster_labels?.[k] ?? `Klaster ${k}`;
-                            const pct = ((Number(count) / totalRecords) * 100).toFixed(1);
+                            const pct = totalRecords > 0 ? ((Number(count) / totalRecords) * 100).toFixed(1) : "0.0";
                             const color = clusterDotColor(label);
                             return (
                               <div key={k} className="space-y-1">
@@ -1050,11 +1100,15 @@ export default function ModelsPage() {
                     ) : (
                       <div className="flex flex-col items-center justify-center h-[400px] border border-dashed border-hairline">
                         <BarChart3 className="h-12 w-12 mx-auto text-ink/20" />
-                        <p className="text-sm text-ink/55 mt-3">Jalankan training untuk melihat hasil</p>
-                        <Button className="mt-3 rounded-none" size="sm" onClick={runTraining} disabled={training}>
-                          <Play className="mr-2 h-4 w-4" />
-                          {training ? "Training..." : "Jalankan Training"}
-                        </Button>
+                        <p className="text-sm text-ink/55 mt-3">
+                          {isAdmin ? "Jalankan training untuk melihat hasil" : "Belum ada model aktif yang dilatih admin"}
+                        </p>
+                        {isAdmin && (
+                          <Button className="mt-3 rounded-none" size="sm" onClick={runTraining} disabled={training}>
+                            <Play className="mr-2 h-4 w-4" />
+                            {training ? "Training..." : "Jalankan Training"}
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1167,7 +1221,7 @@ function SeedDataPanel() {
             variant="outline"
             size="sm"
             onClick={handleGenerate}
-            disabled={generating}
+            disabled={generating || status.generate_enabled === false}
             className="gap-1.5 flex-1"
           >
             {generating ? (
@@ -1175,7 +1229,11 @@ function SeedDataPanel() {
             ) : (
               <Plus className="h-4 w-4" />
             )}
-            {generating ? "Membuat..." : "Buat Data Seed"}
+            {status.generate_enabled === false
+              ? "Generator Seed Nonaktif"
+              : generating
+                ? "Membuat..."
+                : "Buat Data Seed"}
           </Button>
           {status.logs_from_seed > 0 && (
             <Button
@@ -1196,7 +1254,9 @@ function SeedDataPanel() {
         </div>
 
         <p className="text-[10px] text-ink/40 mt-2">
-          Seed: 15 mahasiswa (5 Rendah, 5 Sedang, 5 Tinggi distraksi) × 53 hari × ~12 sesi/hari ≈ 10.000 log
+          {status.generate_enabled === false
+            ? "Generator seed sintetis dinonaktifkan di runtime produksi agar data kampus tidak tercampur data demo."
+            : "Seed: 15 mahasiswa (5 Rendah, 5 Sedang, 5 Tinggi distraksi) × 53 hari × ~12 sesi/hari ≈ 10.000 log"}
         </p>
       </div>
     </GlassCard>

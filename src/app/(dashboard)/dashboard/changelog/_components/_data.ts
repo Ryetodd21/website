@@ -1,6 +1,5 @@
 // ─── Changelog data ──────────────────────────────────────────────────────
-// Disimpan terpisah agar halaman publik /changelog dapat membagikannya
-// dengan tampilan lain di masa depan (mis. widget ringkasan di landing).
+import "server-only";
 // Bahasa mengikuti KBBI, tanpa em-dash, tanpa istilah asing kecuali English.
 
 export type ChangeKind = "added" | "fixed" | "changed" | "removed";
@@ -23,6 +22,8 @@ export interface ChangelogChannel {
   blurb: string;
   versions: ChangelogVersion[];
 }
+
+export const LATEST_CHANGE_DATE = "20 November 2026";
 
 export const CHANGELOG: ChangelogChannel[] = [
   {
@@ -88,9 +89,19 @@ export const CHANGELOG: ChangelogChannel[] = [
     channel: "server",
     title: "Server · FastAPI",
     blurb:
-      "Backend Python 3.13, FastAPI, async SQLAlchemy, PostgreSQL, Redis, " +
+      "Backend Python 3.14, FastAPI, async SQLAlchemy, PostgreSQL, Redis, " +
       "broker MQTT Mosquitto, RQ worker, dan scheduler cron.",
     versions: [
+      {
+        version: "Belum dirilis",
+        date: LATEST_CHANGE_DATE,
+        highlight: "Riwayat per kelas dan akses dosen sesuai jurusan",
+        changes: [
+          { kind: "fixed", text: "Dua kelas pada tanggal yang sama tetap muncul terpisah. Saat berpindah halaman, riwayat tidak melewatkan catatan penggunaan atau lokasi." },
+          { kind: "fixed", text: "Pembaruan langsung untuk dosen hanya memuat catatan mahasiswa di jurusannya, sesuai dengan batas akses pada riwayat." },
+          { kind: "fixed", text: "Catatan lokasi yang sama tidak lagi tersimpan dua kali saat dikirim lewat MQTT dan HTTP. Pengecekan area kampus memakai lokasi dari jadwal dan tanggal WITA yang sesuai." },
+        ],
+      },
       {
         "version": "v0.29.0",
         "date": "13 November 2026",
@@ -352,6 +363,17 @@ export const CHANGELOG: ChangelogChannel[] = [
       "otentikasi cookie, RBAC, dan pemutakhiran WebSocket waktu nyata.",
     versions: [
       {
+        version: "Belum dirilis",
+        date: LATEST_CHANGE_DATE,
+        highlight: "Panduan di beranda dan riwayat log per program studi",
+        changes: [
+          { kind: "changed", text: "Profil pengembang dan kontributor dipindahkan ke halaman tersendiri. Catatan pembaruan hanya tersedia melalui dashboard dosen dan admin." },
+          { kind: "changed", text: "Beranda menjelaskan cara membandingkan waktu layar harian dengan pemakaian saat kuliah, disertai contoh pertanyaan untuk bimbingan. Tautan masuk staf dan pendaftaran akun kini dibedakan." },
+          { kind: "fixed", text: "Saat pilihan jurusan atau program studi berubah, tabel, penghitung, dan ekspor log tidak lagi menyertakan data dari pilihan sebelumnya." },
+          { kind: "fixed", text: "Sinkronisasi ulang memperbarui baris kelas yang sama tanpa menggandakan jumlah log. Kelas lain pada hari itu tetap memiliki baris sendiri." },
+        ],
+      },
+      {
         "version": "v0.29.0",
         "date": "13 November 2026",
         "highlight": "Laporan akurat, sesi lebih tahan gangguan, dan aksesibilitas",
@@ -576,6 +598,15 @@ export const CHANGELOG: ChangelogChannel[] = [
       "Aplikasi Kotlin untuk mahasiswa dengan foreground service, Room " +
       "terenkripsi SQLCipher, dan pengiriman log ke broker MQTT.",
     versions: [
+      {
+        version: "Belum dirilis",
+        date: LATEST_CHANGE_DATE,
+        highlight: "Waktu lokasi konsisten dan peralihan ke broker cadangan",
+        changes: [
+          { kind: "fixed", text: "Catatan lokasi baru memakai waktu UTC sehingga kejadian yang sama tercatat pada waktu yang sama di ponsel WIB dan WITA. Catatan lama yang masih menunggu sinkronisasi tetap dikirim dengan waktu aslinya agar tidak terduplikasi." },
+          { kind: "fixed", text: "Jika broker cadangan tersedia, aplikasi beralih setelah tiga kegagalan koneksi berturut-turut ke broker utama. Jeda sebelum mencoba kembali tidak lagi dihitung sebagai kegagalan." },
+        ],
+      },
       {
         "version": "v0.29.0",
         "date": "13 November 2026",

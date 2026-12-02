@@ -43,6 +43,7 @@ Hanya variabel `NEXT_PUBLIC_*` yang dibaca browser. Nilainya di-inline saat buil
 | Variabel | Wajib | Kegunaan |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | ya (build) | Base URL API, mis. `https://monitorterop.my.id` atau `http://localhost:8000`. Default `http://localhost:8000`. |
+| `INTERNAL_API_URL` | tidak | Origin FastAPI untuk validasi sesi changelog dari server Next.js. Jika kosong, memakai `NEXT_PUBLIC_API_URL`. |
 | `NEXT_PUBLIC_WS_RELAY_URL` | tidak | URL WebSocket relay. Hanya dipakai bila hostname-nya sama dengan API — cookie auth bersifat host-only sehingga relay lintas host tidak bisa terautentikasi. Kosongkan bila tidak ada. |
 | `NEXT_PUBLIC_ALLOW_UNSAFE_EVAL` | tidak | Set `true` hanya bila butuh `unsafe-eval` di CSP (dev/tooling). Production biarkan kosong. |
 | `NEXT_PUBLIC_ADMIN_EMAIL` | tidak | Email admin yang ditampilkan di UI. |
@@ -55,7 +56,8 @@ Hanya variabel `NEXT_PUBLIC_*` yang dibaca browser. Nilainya di-inline saat buil
 | --- | --- |
 | `/` | Landing publik |
 | `/login`, `/register` | Masuk dan pendaftaran publik (akun baru menunggu persetujuan admin) |
-| `/privacy`, `/changelog` | Kebijakan privasi dan riwayat perubahan |
+| `/privacy`, `/kontributor` | Kebijakan privasi serta halaman pengembang dan kontributor (publik) |
+| `/dashboard/changelog` | Riwayat perubahan, khusus dosen dan admin yang sudah masuk |
 | `/dashboard` | Ringkasan metrik dan grafik |
 | `/monitoring` | Pemantauan mahasiswa, aktivitas, konteks lokasi |
 | `/students` | Daftar mahasiswa dan hasil klaster |

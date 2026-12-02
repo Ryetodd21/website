@@ -33,10 +33,10 @@ export default function NotFound() {
             <ArrowUpRight />
           </Link>
           <Link
-            href="/changelog"
+            href="/kontributor"
             className="editorial-ghost"
           >
-            Lihat Changelog
+            Pengembang dan kontributor
           </Link>
         </div>
 

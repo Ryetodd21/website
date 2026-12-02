@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
   RefreshCw,
   Search,
@@ -50,6 +50,7 @@ interface MonitoringStudent {
   nim: string;
   kelas: string;
   mk: string;
+  courses: string[];
   dosen: string;
   cluster: string;
   score: number | null;
@@ -64,6 +65,7 @@ interface MonitoringStudent {
   avgSocialMediaTime: string;
   avgGameTime: string;
   lastActive: string;
+  lastActiveTs: number;
   logCount: number;
   isConnected: boolean;  // true = dari mobile app, false = seed
 }
@@ -142,117 +144,129 @@ export default function MonitoringPage() {
   }, [selectedJurusanId, selectedProdiId, prodiList]);
   const initialized = useRef(false);
 
-  const { key: sortKey, dir: sortDir, toggle: toggleSort, sorted: sortedStudents } = useSort<MonitoringStudent>("lastActive", "desc");
+  const loadCtrlRef = useRef<AbortController | null>(null);
+  const activeStudentIdsRef = useRef<Set<string>>(new Set());
+  const lastSeenAppLogKey = useRef<Set<string>>(new Set());
+  const lastSeenLocationKey = useRef<Set<string>>(new Set());
+  const newLogTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
-  // Load real students from API on mount
-  useEffect(() => {
+  const { key: sortKey, dir: sortDir, toggle: toggleSort, sorted: sortedStudents } = useSort<MonitoringStudent>("lastActiveTs", "desc");
+
+  const loadAll = useCallback(async () => {
+    loadCtrlRef.current?.abort();
     const ctrl = new AbortController();
-    async function loadStudents() {
-      try {
-        // Round 30 audit (P2): use the typed StudentListResponse from
-        // api.ts instead of `{ items: any[] }`. The `items: any[]` form
-        // silently swallowed all field shape errors at the type level —
-        // a refactor of `Student` would not break this file.
-        const data = await apiFetch<StudentListResponse>(
-          `/api/students?page_size=${MONITORING_STUDENT_LIMIT}`,
-          { signal: ctrl.signal }
-        );
+    loadCtrlRef.current = ctrl;
 
-        const loaded: MonitoringStudent[] = (data.items || []).map((s) => {
-          const score = s.distraction_score ?? null;
-          return {
-            id: s.id,
-            student: s.full_name || s.id.slice(0, 8),
-            nim: s.nim || "kosong",
-            kelas: s.study_program || "kosong",
-            mk: s.study_program || "kosong",
-            dosen: s.advisor_name || "kosong",
-            cluster: s.cluster_name || "Tanpa data",
-            score,
-            hadir: 0,
-            tidakHadir: 0,
-            // Per-student averages come from the cohort summary (today's
-            // /api/reports/summary); the per-student "kosong" default is
-            // only kept for the rare case where summary returns nothing.
-            avgScreenTime: "kosong",
-            avgUnlockCount: "kosong",
-            avgSocialMediaTime: "kosong",
-            avgGameTime: "kosong",
-            lastActive: "kosong",
-            logCount: 0,
-            isConnected: false,  // seed data — belum sinkronisasi dari mobile
-          };
-        });
+    await Promise.resolve();
+    if (ctrl.signal.aborted) return;
 
-        setStudents(loaded);
-        // Round 30 audit (P2): use the server's `total` field (count of
-        // ALL students matching the filter) instead of the loaded page
-        // length. The previous code showed "17 registered" when there
-        // were 100 actually registered, because page 1 only returned 17
-        // items.
-        setTotalRegistered(data.total ?? loaded.length);
-        // Derive filter options from student data — no hardcoding needed
-        const dosenSet = new Set<string>();
-        const mkSet = new Set<string>();
-        for (const s of loaded) {
-          if (s.dosen && s.dosen !== "kosong") dosenSet.add(s.dosen);
-          if (s.mk && s.mk !== "kosong") mkSet.add(s.mk);
-        }
-        setUniqueDosen([...dosenSet].sort());
-        setUniqueMk([...mkSet].sort());
-        initialized.current = true;
-        setInitialLoading(false);
-      } catch (e) {
-        if (e instanceof Error && e.name === "AbortError") return;
-        toast.error("Gagal memuat data mahasiswa monitoring");
-        setInitialLoading(false);
-      }
-    }
-    loadStudents();
+    lastSeenAppLogKey.current.clear();
+    lastSeenLocationKey.current.clear();
+    activeStudentIdsRef.current.clear();
+    setNewLogIds(new Set());
+    setStats({
+      totalLogs: 0,
+      activeStudents: 0,
+      appLogs: 0,
+      locationLogs: 0,
+      lastUpdate: "kosong",
+    });
 
-    // Cohort-level averages from summary endpoint. These power the trio of
-    // Rerata cards at the top of the page; pulling from the backend avoids
-    // the "kosong" strings that came from the per-student seed defaults.
-    getDashboardSummary(ctrl.signal)
-      .then((s) => setSummary(s))
-      .catch((e) => {
-        if (e instanceof Error && e.name === "AbortError") return;
-        // Silent: fall back to local computation if summary is unreachable.
+    try {
+      const data = await apiFetch<StudentListResponse>(
+        `/api/students?page_size=${MONITORING_STUDENT_LIMIT}&include_metrics=true`,
+        { signal: ctrl.signal }
+      );
+      if (ctrl.signal.aborted) return;
+
+      const loaded: MonitoringStudent[] = (data.items || []).map((s) => {
+        const score = s.distraction_score ?? null;
+        const courses = s.active_courses ?? [];
+        const lastTs = s.last_active_at ? Date.parse(s.last_active_at) : 0;
+        const lastActive = s.last_active_at && !Number.isNaN(lastTs)
+          ? new Date(lastTs).toLocaleString("id-ID", {
+              day: "2-digit",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZone: "Asia/Makassar",
+            }) + " WITA"
+          : s.last_log_date || "kosong";
+        return {
+          id: s.id,
+          student: s.full_name || s.id.slice(0, 8),
+          nim: s.nim || "kosong",
+          kelas: s.study_program || "kosong",
+          mk: courses.length > 0 ? courses.join(", ") : s.study_program || "kosong",
+          courses,
+          dosen: s.advisor_name || "kosong",
+          cluster: s.cluster_name || "Tanpa data",
+          score,
+          hadir: s.geofence_inside_count ?? 0,
+          tidakHadir: s.geofence_outside_count ?? 0,
+          avgScreenTime: s.latest_screen_time_minutes != null ? formatDuration(s.latest_screen_time_minutes) : "kosong",
+          avgUnlockCount: s.latest_unlock_count != null ? String(s.latest_unlock_count) : "kosong",
+          avgSocialMediaTime: s.latest_social_media_time_minutes != null ? formatDuration(s.latest_social_media_time_minutes) : "kosong",
+          avgGameTime: s.latest_game_time_minutes != null ? formatDuration(s.latest_game_time_minutes) : "kosong",
+          lastActive,
+          lastActiveTs: Number.isNaN(lastTs) ? 0 : lastTs,
+          logCount: s.log_count ?? 0,
+          isConnected: (s.log_count ?? 0) > 0,
+        };
       });
 
+      setStudents(loaded);
+      setTotalRegistered(data.total ?? loaded.length);
+      const dosenSet = new Set<string>();
+      const mkSet = new Set<string>();
+      for (const s of loaded) {
+        if (s.dosen && s.dosen !== "kosong") dosenSet.add(s.dosen);
+        if (s.courses.length > 0) {
+          for (const c of s.courses) mkSet.add(c);
+        } else if (s.mk && s.mk !== "kosong") {
+          mkSet.add(s.mk);
+        }
+      }
+      setUniqueDosen([...dosenSet].sort());
+      setUniqueMk([...mkSet].sort());
+      initialized.current = true;
+      setInitialLoading(false);
+    } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return;
+      toast.error("Gagal memuat data mahasiswa monitoring");
+      setInitialLoading(false);
+    }
+
+    getDashboardSummary(ctrl.signal)
+      .then((s) => {
+        if (!ctrl.signal.aborted) setSummary(s);
+      })
+      .catch((e) => {
+        if (e instanceof Error && e.name === "AbortError") return;
+      });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadAll();
+    });
     const handleFilterChanged = () => {
-      loadStudents();
-      getDashboardSummary(ctrl.signal).then(setSummary).catch(() => {});
+      void loadAll();
     };
     window.addEventListener("academic-filter-changed", handleFilterChanged);
-
     return () => {
-      ctrl.abort();
+      cancelled = true;
+      loadCtrlRef.current?.abort();
       window.removeEventListener("academic-filter-changed", handleFilterChanged);
     };
-  }, []);
+  }, [loadAll]);
 
   useEffect(() => {
     const map: Record<string, MonitoringStudent> = {};
     for (const s of students) map[s.id] = s;
     studentMap.current = map;
   }, [students]);
-
-  // Round 20: dedupe SSE events by (student_id, log_date) for the cohort
-  // counters. With UPSERT, the same (student, date) fires a new event on
-  // every sync — without dedupe, prev.appLogs would inflate N× per day.
-  // We keep the most recent event per (student, date) so each unique day
-  // contributes exactly one app_log count. A separate Set tracks the
-  // location_log timestamps since they ARE per-fix events.
-  const lastSeenAppLogKey = useRef<Set<string>>(new Set());
-  const lastSeenLocationKey = useRef<Set<string>>(new Set());
-  // Round 26 audit (P1): track per-event highlight timers so they can be
-  // cleared if the user navigates away from /monitoring before
-  // NEW_LOG_HIGHLIGHT_MS expires. Without this, every new log event
-  // schedules a setTimeout that fires setNewLogIds on an unmounted
-  // component (React 18 warning) and increments a no-longer-shown
-  // highlight chip count.
-  const newLogTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   useEffect(() => {
     const appLogKeys = lastSeenAppLogKey.current;
@@ -301,10 +315,11 @@ export default function MonitoringPage() {
           ? { ...existing }
           : {
               id: studentId,
-              student: studentId.slice(0, 8) || "?",
-              nim: studentId.slice(-8) || "kosong",
+              student: event.student_name || studentId.slice(0, 8) || "?",
+              nim: event.nim || "kosong",
               kelas: "kosong",
               mk: "kosong",
+              courses: [],
               dosen: "kosong",
               cluster: "Tanpa data",
               score: null,
@@ -315,6 +330,7 @@ export default function MonitoringPage() {
               avgSocialMediaTime: "kosong",
               avgGameTime: "kosong",
               lastActive: timeStr,
+              lastActiveTs: Date.now(),
               logCount: 0,
               isConnected: true,  // from mobile app, real sync
             };
@@ -339,6 +355,7 @@ export default function MonitoringPage() {
         }
 
         updated.lastActive = timeStr;
+        updated.lastActiveTs = Date.now();
         updated.isConnected = true;  // Mark as connected via mobile app
 
         setStudents((prev) => {
@@ -362,16 +379,23 @@ export default function MonitoringPage() {
         }, NEW_LOG_HIGHLIGHT_MS);
         highlightTimers.add(timer);
 
+        if (isAppLog && studentId) {
+          activeStudentIdsRef.current.add(studentId);
+        }
         if (isNewEvent) {
           setStats((prev) => ({
             totalLogs: prev.totalLogs + 1,
-            activeStudents: event.type === "app_log" ? prev.activeStudents + 1 : prev.activeStudents,
+            activeStudents: activeStudentIdsRef.current.size,
             appLogs: event.type === "app_log" ? prev.appLogs + 1 : prev.appLogs,
             locationLogs: event.type === "location_log" ? prev.locationLogs + 1 : prev.locationLogs,
             lastUpdate: timeStr,
           }));
         } else {
-          setStats((prev) => ({ ...prev, lastUpdate: timeStr }));
+          setStats((prev) => ({
+            ...prev,
+            activeStudents: activeStudentIdsRef.current.size,
+            lastUpdate: timeStr,
+          }));
         }
       }
     });
@@ -401,7 +425,9 @@ export default function MonitoringPage() {
         item.nim.includes(search) ||
         item.mk.toLowerCase().includes(search.toLowerCase());
       const matchDosen = dosenFilter === "all" || item.dosen.includes(dosenFilter);
-      const matchMk = mkFilter === "all" || item.mk === mkFilter;
+      const matchMk =
+        mkFilter === "all" ||
+        (item.courses.length > 0 ? item.courses.includes(mkFilter) : item.mk === mkFilter);
       const matchCluster = clusterFilter === "all" || item.cluster === clusterFilter;
       return matchSearch && matchDosen && matchMk && matchCluster;
     });
@@ -664,12 +690,9 @@ export default function MonitoringPage() {
                   </Select>
                   <FilterChipBar
                     label="Klaster"
-                    chips={[
-                      { id: "all", label: "Semua" },
-                      ...clusterNames.map(label => ({ id: label, label })),
-                    ]}
+                    chips={clusterNames.map(label => ({ id: label, label }))}
                     active={clusterFilter !== "all" ? [clusterFilter] : []}
-                    onToggle={(id) => setClusterFilter(id)}
+                    onToggle={(id) => setClusterFilter((prev) => (prev === id ? "all" : id))}
                     onClear={() => setClusterFilter("all")}
                   />
                 </div>
@@ -684,7 +707,7 @@ export default function MonitoringPage() {
                 title="Daftar Mahasiswa"
                 sub={`${filteredSorted.length} terdaftar · ${connectedStudents.length} terhubung mobile · ${students.length - connectedStudents.length} pending`}
                 right={
-                  <Button variant="ghost" size="sm" className="h-8 text-xs gap-1.5" onClick={() => setStudents((prev) => [...prev])}>
+                  <Button variant="ghost" size="sm" className="h-8 text-xs gap-1.5" onClick={() => void loadAll()}>
                     <RefreshCw className="h-3.5 w-3.5" />
                     Refresh
                   </Button>
@@ -716,7 +739,7 @@ export default function MonitoringPage() {
                         <SortableHeader label="Log Count" sortKey="logCount" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
                       </TableHead>
                       <TableHead>
-                        <SortableHeader label="Terakhir Aktif" sortKey="lastActive" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
+                        <SortableHeader label="Terakhir Aktif" sortKey="lastActiveTs" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
                       </TableHead>
                     </TableRow>
                   </TableHeader>

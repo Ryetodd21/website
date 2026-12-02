@@ -56,27 +56,8 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/:path*",
-        headers: [
-          ...baseSecurityHeaders,
-          {
-            key: "Content-Security-Policy",
-            value: [
-              "default-src 'self'",
-              "style-src 'self' 'unsafe-inline'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-              "font-src 'self' data:",
-              // Round 29 audit P2 #3: tightened from 'https:' to specific
-              // domains. See website/src/middleware.ts for the rationale.
-              "img-src 'self' data: blob: https://avatars.githubusercontent.com https://*.tile.openstreetmap.org",
-              // Round 29 audit P2 #2: removed `http://localhost:8000`.
-              "connect-src 'self' https://monitorterop.my.id ws: wss:",
-              "frame-ancestors 'self'",
-              "form-action 'self'",
-              "base-uri 'self'",
-              "object-src 'none'",
-            ].join("; "),
-          },
-        ],
+        // Content-Security-Policy is managed in one place in src/proxy.ts.
+        headers: baseSecurityHeaders,
       },
       {
         source: "/dashboard/:path*",
@@ -229,7 +210,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/changelog",
+        source: "/kontributor",
         headers: [
           { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
         ],

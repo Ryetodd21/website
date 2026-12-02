@@ -106,29 +106,38 @@ export function useDirtyState<T extends Record<string, unknown>>(
     setIsDirty(changed.size > 0);
   }, [current]);
 
-  const reset = useCallback(() => {
-    let next: T;
-    try {
-      next = structuredClone(current);
-    } catch {
-      next = { ...current };
+  const reset = useCallback((nextBaseline?: T) => {
+    if (nextBaseline !== undefined) {
+      let next: T;
+      try {
+        next = structuredClone(nextBaseline);
+      } catch {
+        next = { ...nextBaseline };
+      }
+      baselineRef.current = next;
     }
-    baselineRef.current = next;
+    cachedStringsRef.current = null;
     dirtyFieldsRef.current = new Set();
     isDirtyRef.current = false;
     setDirtyFields(new Set());
     setIsDirty(false);
-  }, [current]);
+  }, []);
 
-  const accept = useCallback(() => {
+  const accept = useCallback((nextBaseline?: T) => {
+    const source = nextBaseline ?? currentRef.current;
     let next: T;
     try {
-      next = structuredClone(current);
+      next = structuredClone(source);
     } catch {
-      next = { ...current };
+      next = { ...source };
     }
     baselineRef.current = next;
-  }, [current]);
+    cachedStringsRef.current = null;
+    dirtyFieldsRef.current = new Set();
+    isDirtyRef.current = false;
+    setDirtyFields(new Set());
+    setIsDirty(false);
+  }, []);
 
   return { isDirty, dirtyFields, reset, accept };
 }

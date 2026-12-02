@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   Smartphone,
   CheckCircle2,
@@ -28,11 +28,8 @@ import { GlassCard, SectionHeader, MetricCard, PageHeader } from "@/components/m
 import { DownloadButton } from "@/components/ui/download-button";
 import { FilterChipBar } from "@/components/ui/filter-chip-bar";
 import { SortableHeader, useSort } from "@/components/ui/sortable-header";
-import { subscribeLogsStreamWebSocket, LogStreamEvent, apiFetch, RedirectError, getLogHistory } from "@/lib/api";
-import { eventInAcademicScope, useAcademicFilter } from "@/lib/academic-filter";
-import { toast } from "sonner";
-import type { Student } from "@/lib/api";
-import { LOG_STUDENT_LIMIT, LOG_HISTORY_FETCH_SIZE, LOGS_BUFFER_SIZE } from "@/lib/limits";
+import { useLogFeed } from "./use-log-feed";
+import { DataState } from "@/components/ui/data-state";
 
 interface LiveLog {
   id: string;
@@ -40,22 +37,18 @@ interface LiveLog {
   student_name: string;
   nim: string;
   date: string;
+  timestamp: number;
   time: string;
   type: "App Usage" | "Lokasi" | "App Usage + Lokasi";
   screenTime: string;
+  screenTimeMinutes: number;
   sosmed: string;
+  sosmedMinutes: number;
   game: string;
+  gameMinutes: number;
   unlock: number;
   lokasi: string;
-  status: "processed" | "pending";
-}
-
-interface SyncStats {
-  total: number;
-  processed: number;
-  pending: number;
-  failed: number;
-  lastSync: string;
+  status: "processed";
 }
 
 function formatDuration(minutes: number): string {
@@ -66,7 +59,7 @@ function formatDuration(minutes: number): string {
 
 function formatDate(isoString: string): string {
   return new Date(isoString).toLocaleDateString("id-ID", {
-    day: "2-digit", month: "short", year: "numeric",
+    day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Makassar",
   });
 }
 
@@ -77,245 +70,44 @@ function formatTime(isoString: string): string {
 }
 
 export default function LogsPage() {
-  const [logs, setLogs] = useState<LiveLog[]>([]);
+  const feed = useLogFeed();
+  const { connected } = feed;
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
-  // Round 26 — column sorting for the live log table.
-  const { key: sortKey, dir: sortDir, toggle: toggleSort, sorted: sortRows } = useSort<LiveLog>("date", "desc");
-  const [connected, setConnected] = useState(false);
-  const [stats, setStats] = useState<SyncStats>({
-    total: 0, processed: 0, pending: 0, failed: 0, lastSync: "kosong",
+  const { key: sortKey, dir: sortDir, toggle: toggleSort, sorted: sortRows } = useSort<LiveLog>("timestamp", "desc");
+  const logs: LiveLog[] = feed.rows.map(ev => {
+    const app = ev.type === "app_log";
+    const ts = app ? ev.log_date?.slice(0, 10) : ev.recorded_at;
+    const student = feed.students.get(ev.student_id ?? "");
+    const screenMins = app ? (ev.total_screen_time_minutes ?? 0) : -1;
+    const sosmedMins = app ? (ev.social_media_time_minutes ?? 0) : -1;
+    const gameMins = app ? (ev.game_time_minutes ?? 0) : -1;
+    return {
+      id: ev.key, student_id: ev.student_id ?? "",
+      student_name: ev.student_name || student?.full_name || ev.student_id?.slice(0, 8) || "?",
+      nim: ev.nim || student?.nim || "kosong",
+      timestamp: ts ? Date.parse(ts) : 0, date: ts ? formatDate(ts) : "",
+      time: !app && ts ? formatTime(ts) : "", type: app ? "App Usage" : "Lokasi",
+      screenTime: app ? formatDuration(screenMins) : "",
+      screenTimeMinutes: screenMins,
+      sosmed: app ? formatDuration(sosmedMins) : "",
+      sosmedMinutes: sosmedMins,
+      game: app ? formatDuration(gameMins) : "",
+      gameMinutes: gameMins,
+      unlock: ev.unlock_count ?? 0, lokasi: app ? "kosong" : ev.is_on_campus ? "Di kampus" : "Di luar kampus",
+      status: "processed",
+    };
   });
-  // Read updated student names without restarting the WebSocket subscription.
-  const studentMapRef = useRef<Record<string, Student>>({});
-  const { selectedJurusanId, selectedProdiId, prodiList } = useAcademicFilter();
-  const scopeRef = useRef({ selectedJurusanId, selectedProdiId, prodiList });
-  useEffect(() => {
-    scopeRef.current = { selectedJurusanId, selectedProdiId, prodiList };
-  }, [selectedJurusanId, selectedProdiId, prodiList]);
-  // Round 20: dedupe SSE events by (student_id, log_date) for the live
-  // table. UPSERT path means the same day fires one event per sync; we
-  // keep the last-seen key set so stats counts match unique day count.
-  const seenLiveLogKeys = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    async function loadStudents() {
-      try {
-        const data = await apiFetch<{ items: Student[] }>(
-          `/api/students?page_size=${LOG_STUDENT_LIMIT}`,
-          { signal: ctrl.signal }
-        );
-        const map: Record<string, Student> = {};
-        for (const s of data.items ?? []) {
-          map[s.id] = { id: s.id, nim: s.nim, full_name: s.full_name, study_program: s.study_program, semester: s.semester };
-        }
-        studentMapRef.current = map;
-      } catch (e) {
-        if (e instanceof Error && e.name === "AbortError") return;
-        // apiFetch navigates to /login before throwing
-        // RedirectError — suppress the toast since the page is about to
-        // navigate. The bare "Gagal memuat data mahasiswa" toast was the
-        // user-visible symptom of this race before the fix.
-        if (e instanceof RedirectError) return;
-        toast.error("Gagal memuat data mahasiswa");
-      }
-    }
-    loadStudents();
-    return () => ctrl.abort();
-  }, []);
-
-  // Fetch historical logs from DB on mount (student_name/nim included in response)
-  useEffect(() => {
-    let ctrl = new AbortController();
-    async function loadHistory() {
-      try {
-        const events = await getLogHistory(LOG_HISTORY_FETCH_SIZE, ctrl.signal);
-        const historical: LiveLog[] = events.map((ev) => {
-          const studentName = ev.student_name || ev.student_id?.slice(0, 8) || "?";
-          const nim = ev.nim || "kosong";
-          if (ev.type === "app_log") {
-            return {
-              id: `hist-${ev.log_date}-${ev.student_id}`,
-              student_id: ev.student_id || "",
-              student_name: studentName,
-              nim,
-              date: ev.log_date ? formatDate(ev.log_date) : "",
-              time: "", // log_date is date-only (YYYY-MM-DD), no time component
-              type: "App Usage" as const,
-              screenTime: formatDuration(ev.total_screen_time_minutes || 0),
-              sosmed: formatDuration(ev.social_media_time_minutes || 0),
-              game: formatDuration(ev.game_time_minutes || 0),
-              unlock: ev.unlock_count || 0,
-              lokasi: "kosong",
-              status: "processed" as const,
-            };
-          } else {
-            return {
-              id: `hist-${ev.recorded_at}-${ev.student_id}`,
-              student_id: ev.student_id || "",
-              student_name: studentName,
-              nim,
-              date: ev.recorded_at ? formatDate(ev.recorded_at) : "",
-              time: ev.recorded_at ? formatTime(ev.recorded_at) : "",
-              type: "Lokasi" as const,
-              screenTime: "",
-              sosmed: "",
-              game: "",
-              unlock: 0,
-              lokasi: ev.is_on_campus ? "Di kampus" : "Di luar kampus",
-              status: "processed" as const,
-            };
-          }
-        });
-        if (historical.length > 0) {
-          // ponytail: extract lastEventTimestamp from raw events before mapping
-          const lastRaw = events[0];
-          const lastTs = lastRaw.type === "app_log"
-            ? lastRaw.log_date
-            : lastRaw.recorded_at;
-          setLogs((prev) => {
-            const existingIds = new Set(prev.map((l) => l.id));
-            const newOnes = historical.filter((l) => !existingIds.has(l.id));
-            return [...prev, ...newOnes].sort((a, b) => {
-              const ta = a.time ? new Date(a.time).getTime() : 0;
-              const tb = b.time ? new Date(b.time).getTime() : 0;
-              return tb - ta;
-            }).slice(0, LOGS_BUFFER_SIZE);
-          });
-          // ponytail: historical DB events are all processed (none pending)
-          setStats({
-            total: historical.length,
-            processed: historical.length,
-            pending: 0,
-            failed: 0,
-            lastSync: lastTs ? formatTime(lastTs) : "kosong",
-          });
-
-        }
-      } catch (e) {
-        if (e instanceof Error && e.name === "AbortError") return;
-        // Silent failure — SSE will populate data as events arrive
-      }
-    }
-    loadHistory();
-    const handleFilterChanged = () => {
-      ctrl.abort();
-      ctrl = new AbortController();
-      loadHistory();
-    };
-    window.addEventListener("academic-filter-changed", handleFilterChanged);
-    return () => {
-      ctrl.abort();
-      window.removeEventListener("academic-filter-changed", handleFilterChanged);
-    };
-  }, []);
-
-  useEffect(() => {
-    const seenKeys = seenLiveLogKeys.current;
-    const unsub = subscribeLogsStreamWebSocket((event: LogStreamEvent) => {
-      if (event.event === "connected" || event.event === "disconnected") {
-        setConnected(event.event === "connected");
-        return;
-      }
-
-      const scope = scopeRef.current;
-      if (!eventInAcademicScope(event, scope.selectedJurusanId, scope.selectedProdiId, scope.prodiList)) return;
-
-      const student = studentMapRef.current[event.student_id || ""];
-      const studentName = student?.full_name || event.student_id?.slice(0, 8) || "?";
-      const nim = student?.nim || "kosong";
-
-      if (event.type === "app_log") {
-        const logDate = event.log_date || new Date().toISOString();
-        // Round 20: dedupe by (student_id, log_date). The same day can fire
-        // a new event on every UPSERT sync, but the logs page should show
-        // exactly one row per (student, day) — use a stable id so React's
-        // keyed reconciliation collapses the update into the existing row.
-        const dedupKey = `${event.student_id || ""}|${event.log_date || ""}`;
-        const isNewEvent = !seenKeys.has(dedupKey);
-        if (isNewEvent) {
-          seenKeys.add(dedupKey);
-          if (seenKeys.size > 500) {
-            const arr = Array.from(seenKeys);
-            seenKeys.clear();
-            for (const k of arr.slice(-250)) seenKeys.add(k);
-          }
-        }
-        const newLog: LiveLog = {
-          id: `live-${dedupKey}`,
-          student_id: event.student_id || "",
-          student_name: studentName,
-          nim,
-          date: formatDate(logDate),
-          time: "", // log_date is date-only, no time component
-          type: "App Usage",
-          screenTime: formatDuration(event.total_screen_time_minutes || 0),
-          sosmed: formatDuration(event.social_media_time_minutes || 0),
-          game: formatDuration(event.game_time_minutes || 0),
-          unlock: event.unlock_count || 0,
-          lokasi: "kosong",
-          status: "processed",
-        };
-        setLogs((prev) => {
-          // Replace existing row for this (student, date) in-place; the
-          // updated values are the latest day totals from the server.
-          const without = prev.filter((l) => l.id !== newLog.id);
-          return [newLog, ...without].slice(0, LOGS_BUFFER_SIZE);
-        });
-        if (isNewEvent) {
-          setStats((prev) => ({
-            ...prev,
-            total: prev.total + 1,
-            processed: prev.processed + 1,
-          }));
-        }
-      }
-
-      if (event.type === "location_log") {
-        // FIX: use event.recorded_at instead of new Date()
-        const recDate = event.recorded_at || new Date().toISOString();
-        const lokasi = event.is_on_campus ? "Di kampus" : "Di luar kampus";
-        const newLog: LiveLog = {
-          id: `live-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-          student_id: event.student_id || "",
-          student_name: studentName,
-          nim,
-          date: formatDate(recDate),
-          time: formatTime(recDate),
-          type: "Lokasi",
-          screenTime: "",
-          sosmed: "",
-          game: "",
-          unlock: 0,
-          lokasi,
-          status: "processed",
-        };
-        setLogs((prev) => [newLog, ...prev.slice(0, LOGS_BUFFER_SIZE)]);
-        setStats((prev) => ({
-          ...prev,
-          total: prev.total + 1,
-          processed: prev.processed + 1,
-          lastSync: formatTime(recDate),
-        }));
-      }
-    });
-
-    return () => {
-      unsub();
-      seenKeys.clear();
-    };
-  }, []);
+  const last = logs[0];
+  const stats = { total: logs.length, processed: logs.length, pending: 0, failed: 0, lastSync: last?.time || last?.date || "kosong" };
 
   const filtered = logs.filter((log) => {
     const matchSearch =
       !search ||
       log.student_name.toLowerCase().includes(search.toLowerCase()) ||
       log.nim.includes(search);
-    const matchStatus = statusFilter === "all" || log.status === statusFilter;
     const matchType = typeFilter === "all" || log.type.includes(typeFilter);
-    return matchSearch && matchStatus && matchType;
+    return matchSearch && matchType;
   });
 
   const syncProgress = stats.total > 0 ? (stats.processed / stats.total) * 100 : 0;
@@ -325,7 +117,7 @@ export default function LogsPage() {
       {/* ─── Welcome Header ─── */}
       <PageHeader
         title="Ringkasan Harian Mahasiswa"
-        subtitle="Satu baris per mahasiswa per hari, sync ulang dari Android menggantikan data, bukan menambah"
+        subtitle="Penggunaan aplikasi per mahasiswa, tanggal, dan jadwal; lokasi per pengamatan."
         connected={connected}
         statusBadge={{
           type: connected ? "active" : "warning",
@@ -335,7 +127,7 @@ export default function LogsPage() {
           <>
             <DownloadButton
               filename="ringkasan-harian"
-              data={logs.map((l) => ({
+              data={filtered.map((l) => ({
                 tanggal: l.date,
                 waktu: l.time,
                 nim: l.nim,
@@ -368,10 +160,7 @@ export default function LogsPage() {
               variant="outline"
               size="sm"
               className="h-8 gap-1.5 text-xs rounded-none border-hairline bg-transparent hover:border-ink hover:bg-transparent"
-              onClick={() => {
-                setLogs([]);
-                setStats({ total: 0, processed: 0, pending: 0, failed: 0, lastSync: "kosong" });
-              }}
+              onClick={feed.clear}
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Clear
@@ -387,7 +176,7 @@ export default function LogsPage() {
               icon={Smartphone}
               label="Total Log"
               value={stats.total.toLocaleString()}
-              sub={connected ? "Live · semua waktu" : "Semua waktu"}
+              sub="Baris unik dalam tampilan ini"
               badge={connected ? "Live" : "Siaga"}
               number="01"
               delay={0}
@@ -454,7 +243,7 @@ export default function LogsPage() {
             <GlassCard>
               <SectionHeader
                 title="Ringkasan Harian"
-                sub={`${filtered.length} hari · ${logs.length} buffered`}
+                sub={`${filtered.length} baris cocok · ${logs.length} dimuat`}
                 right={
                   <Badge variant="outline" className="text-xs gap-1">
                     {connected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
@@ -480,33 +269,21 @@ export default function LogsPage() {
                       { id: "Lokasi", label: "Lokasi", accent: "oklch(0.55 0.14 175)" },
                     ]}
                     active={typeFilter !== "all" ? [typeFilter] : []}
-                    onToggle={(id) => setTypeFilter(id)}
+                    onToggle={(id) => setTypeFilter((prev) => (prev === id ? "all" : id))}
                     onClear={() => setTypeFilter("all")}
-                  />
-                  <FilterChipBar
-                    label="Status"
-                    chips={[
-                      { id: "processed", label: "Diproses", accent: "oklch(0.55 0.14 175)" },
-                      { id: "pending", label: "Pending", accent: "oklch(0.72 0.16 80)" },
-                      { id: "failed", label: "Gagal", accent: "oklch(0.55 0.22 340)" },
-                    ]}
-                    active={statusFilter !== "all" ? [statusFilter] : []}
-                    onToggle={(id) => setStatusFilter(id)}
-                    onClear={() => setStatusFilter("all")}
                   />
                 </div>
 
-                {filtered.length === 0 ? (
+                <DataState pending={feed.pending && logs.length === 0} error={feed.error} onRetry={feed.retry} />
+                {filtered.length === 0 ? (!feed.pending && !feed.error && (
                   <div className="py-8">
                     <EmptyState
                       illustration="no-connection"
-                      title={connected ? "Menunggu data real-time..." : "Live log belum aktif"}
-                      description={connected
-                        ? "Belum ada event masuk dari broker. Aplikasi mobile harus publish via MQTT agar log muncul di sini."
-                        : "Pastikan broker MQTT & subscriber berjalan. Cek koneksi di halaman Status."}
+                      title="Tidak ada log yang cocok"
+                      description="Belum ada log untuk pilihan ini. Coba ubah filter atau pencarian."
                     />
                   </div>
-                ) : (
+                )) : (
                   <div className="overflow-auto">
                     <Table>
                       <TableHeader>
@@ -515,25 +292,25 @@ export default function LogsPage() {
                             <SortableHeader label="Mahasiswa" sortKey="student_name" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
                           </TableHead>
                           <TableHead>
-                            <SortableHeader label="Tanggal & Waktu" sortKey="date" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
+                            <SortableHeader label="Tanggal & Waktu" sortKey="timestamp" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
                           </TableHead>
                           <TableHead>
                             <SortableHeader label="Tipe" sortKey="type" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
                           </TableHead>
                           <TableHead className="text-right">
-                            <SortableHeader label="Screen Time" sortKey="screenTime" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
+                            <SortableHeader label="Screen Time" sortKey="screenTimeMinutes" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
                           </TableHead>
                           <TableHead className="text-right">
-                            <SortableHeader label="Sosmed" sortKey="sosmed" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
+                            <SortableHeader label="Sosmed" sortKey="sosmedMinutes" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
                           </TableHead>
                           <TableHead className="text-right">
-                            <SortableHeader label="Game" sortKey="game" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
+                            <SortableHeader label="Game" sortKey="gameMinutes" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
                           </TableHead>
                           <TableHead className="text-right">
                             <SortableHeader label="Unlock" sortKey="unlock" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} align="right" />
                           </TableHead>
                           <TableHead>
-                            <SortableHeader label="Lokasi" sortKey="location" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
+                            <SortableHeader label="Lokasi" sortKey="lokasi" currentKey={sortKey} currentDir={sortDir} onSort={toggleSort} />
                           </TableHead>
                           <TableHead>Status</TableHead>
                         </TableRow>
@@ -570,8 +347,8 @@ export default function LogsPage() {
                               </div>
                             </TableCell>
                             <TableCell>
-                              <span className={`eyebrow-sm ${log.status === "processed" ? "text-success" : log.status === "pending" ? "text-warning" : "text-destructive"}`}>
-                                {log.status === "processed" ? "Diproses" : log.status === "pending" ? "Pending" : "Gagal"}
+                              <span className="eyebrow-sm text-success">
+                                Diproses
                               </span>
                             </TableCell>
                           </TableRow>

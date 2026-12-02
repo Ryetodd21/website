@@ -81,6 +81,24 @@ async function main() {
   assert.equal(loggedOut.storage.get("monitor-ung-theme"), "dark");
   assert.equal(loggedOut.events.length, 1);
 
+  const scopedRequests = [];
+  const scoped = client(async (url, options) => {
+    scopedRequests.push({ url, headers: options.headers || {} });
+    return response(200, []);
+  });
+  scoped.api.setAcademicScopeHeaders("jur-1", "prodi-1");
+  await scoped.api.apiFetch("/api/program-studi");
+  assert.equal(scopedRequests[0].headers["Content-Type"], undefined);
+  assert.equal(scopedRequests[0].headers["x-jurusan-id"], undefined);
+  assert.equal(scopedRequests[0].headers["x-program-studi-id"], undefined);
+  await scoped.api.apiFetch("/api/students");
+  assert.equal(scopedRequests[1].headers["x-jurusan-id"], "jur-1");
+  assert.equal(scopedRequests[1].headers["x-program-studi-id"], "prodi-1");
+  await scoped.api.logout();
+  const clearedHeaders = scoped.api.getAcademicScopeHeaders();
+  assert.equal(clearedHeaders.jurusanId, null);
+  assert.equal(clearedHeaders.prodiId, null);
+
   const c = client(async () => response(200, { role: "admin" }),
     "wss://different-host.invalid/api/logs/stream/ws");
   const messages = [];

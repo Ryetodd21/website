@@ -26,9 +26,10 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { GlassCard, SectionHeader, PageHeader } from "@/components/metrics";
 import { useDirtyState } from "@/hooks/use-dirty-state";
 import { useUserProfile, getInitials, type UserProfile } from "@/lib/user-profile";
-import { useInstitution } from "@/lib/institution";
 import { toast } from "sonner";
-import { changePassword, getMyProfile, updateMyProfile, getLoginDevices, revokeLoginDevice, getFakultas, getJurusan, getProgramStudi, updateInstitutionSettings, type LoginDevice, type Fakultas, type Jurusan, type ProgramStudi } from "@/lib/api";
+import { changePassword, getMyProfile, updateMyProfile, getLoginDevices, revokeLoginDevice, type LoginDevice } from "@/lib/api";
+
+const NOTIF_STORAGE_KEY = "monitor_ung_notif_prefs_v1";
 
 const initialNotifications = {
   trainingComplete: true,
@@ -84,63 +85,17 @@ export default function ProfilePage() {
   const [newPwd, setNewPwd] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
 
-  const [notifications, setNotifications] = useState(initialNotifications);
-  const [notifDraft, setNotifDraft] = useState(initialNotifications);
+  const [notifications, setNotifications] = useState<typeof initialNotifications>(() => {
+    if (typeof window === "undefined") return initialNotifications;
+    try {
+      const saved = localStorage.getItem(NOTIF_STORAGE_KEY);
+      return saved ? { ...initialNotifications, ...JSON.parse(saved) } : initialNotifications;
+    } catch {
+      return initialNotifications;
+    }
+  });
+  const [notifDraft, setNotifDraft] = useState(notifications);
   const [editingNotif, setEditingNotif] = useState(false);
-
-  // Academic dropdown state (dosen/mahasiswa can select their affiliation)
-  const { profile: institution, setProfile: setInstitution } = useInstitution();
-  const [fakultasList, setFakultasList] = useState<Fakultas[]>([]);
-  const [jurusanList, setJurusanList] = useState<Jurusan[]>([]);
-  const [prodiList, setProdiList] = useState<ProgramStudi[]>([]);
-  const [selectedFakulta, setSelectedFakulta] = useState(institution.faculty || "");
-  const [selectedJurusan, setSelectedJurusan] = useState("");
-  const [selectedProdi, setSelectedProdi] = useState(institution.program || "");
-  const [savingAkademik, setSavingAkademik] = useState(false);
-
-  const isDosen = profile.role === "dosen";
-  const isMahasiswa = profile.role === "mahasiswa";
-
-  useEffect(() => {
-    if (!isDosen && !isMahasiswa) return;
-    (async () => {
-      const [fk, jr, ps] = await Promise.all([getFakultas(), getJurusan(), getProgramStudi()]);
-      setFakultasList(fk.filter((f) => f.is_active));
-      setJurusanList(jr.filter((j) => j.is_active));
-      setProdiList(ps.filter((p) => p.is_active));
-    })();
-  }, [isDosen, isMahasiswa]);
-
-  // Filter jurusan by selected fakulta ID
-  const selectedFakId = fakultasList.find((f) => f.name === selectedFakulta)?.id ?? "";
-  const filteredJurusan = selectedFakId
-    ? jurusanList.filter((j) => j.fakultas_id === selectedFakId)
-    : [];
-
-  // Filter prodi by selected jurusan ID
-  const selectedJurId = filteredJurusan.find((j) => j.name === selectedJurusan)?.id ?? "";
-  const filteredProdi = selectedJurId
-    ? prodiList.filter((p) => p.jurusan_id === selectedJurId)
-    : prodiList;
-
-  // Map fakulta name → object for ID lookup
-
-
-  async function saveAkademik() {
-    if (!selectedFakulta) { toast.error("Fakultas wajib dipilih"); return; }
-    if (!isDosen && !selectedProdi) { toast.error("Program studi wajib dipilih"); return; }
-    setSavingAkademik(true);
-    const updated = {
-      ...institution,
-      faculty: selectedFakulta,
-      program: selectedProdi,
-    };
-    setInstitution(updated);
-    await updateInstitutionSettings({ faculty: selectedFakulta, program: selectedProdi })
-      .catch(() => toast.error("Gagal menyimpan"))
-      .finally(() => setSavingAkademik(false));
-    toast.success("Afisiensi akademik disimpan");
-  }
 
   // Hydrate from server on mount — ensures email/full_name/phone reflect the
   // persisted User row, not a stale localStorage value. Without this, a profile
@@ -156,12 +111,9 @@ export default function ProfilePage() {
           fullName: server.full_name || prev.fullName,
           email: server.email || prev.email,
           role: server.role || prev.role,
-          phone: (server as { phone?: string }).phone || prev.phone,
-          // Round 9: surface the user's persisted `jurusan` into both the
-          // studyProgram slot (used by the header subtitle) and keep
-          // `faculty` falling back to whatever the institution provider
-          // already set, since the User model doesn't expose it yet.
+          phone: (server as { phone?: string }).phone ?? prev.phone,
           studyProgram: server.jurusan || prev.studyProgram,
+          faculty: server.fakultas_name ?? "",
         }));
       } catch {
         // fall back to localStorage
@@ -196,9 +148,7 @@ export default function ProfilePage() {
     setRevokingId(deviceId);
     try {
       await revokeLoginDevice(deviceId);
-      setDevices((prev) =>
-        prev.map((d) => (d.id === deviceId ? { ...d, is_current: false } : d))
-      );
+      setDevices((prev) => prev.filter((d) => d.id !== deviceId));
       toast.success("Perangkat dicabut");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Gagal mencabut perangkat");
@@ -253,13 +203,15 @@ export default function ProfilePage() {
         ...profile,
         fullName: updated.full_name || profile.fullName,
         email: updated.email || profile.email,
-        phone: (updated as { phone?: string }).phone || profile.phone,
+        phone: (updated as { phone?: string }).phone ?? profile.phone,
+        studyProgram: updated.jurusan || profile.studyProgram,
+        faculty: updated.fakultas_name ?? profile.faculty,
       };
       setProfile(next);
       setDraft(next);
       setEditing(false);
       toast.success("Profil berhasil diperbarui");
-      profileDirty.accept();
+      profileDirty.accept(next as unknown as Record<string, unknown>);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal memperbarui profil");
     } finally {
@@ -339,6 +291,11 @@ export default function ProfilePage() {
   function saveNotif() {
     setNotifications(notifDraft);
     setEditingNotif(false);
+    try {
+      localStorage.setItem(NOTIF_STORAGE_KEY, JSON.stringify(notifDraft));
+    } catch {
+      // ignore storage errors
+    }
     toast.success("Preferensi notifikasi disimpan");
   }
 
@@ -534,10 +491,6 @@ export default function ProfilePage() {
                   </div>
                 ))}
                 <div className="space-y-1.5 md:col-span-2">
-                  {/* Round 9: faculty isn't yet a column on User; show
-                      studyProgram here as the read-only affiliation chip so
-                      the form always reflects real account data instead of
-                      a static placeholder. */}
                   <Label className="text-xs">
                     Fakultas
                     <span className="ml-1 text-[10px] text-ink/45 font-normal">(read-only)</span>
@@ -545,7 +498,7 @@ export default function ProfilePage() {
                   <div className="relative">
                     <Building2 className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40 pointer-events-none" />
                     <Input
-                      value={profile.studyProgram || profile.faculty || ""}
+                      value={profile.faculty || ""}
                       onChange={() => undefined}
                       readOnly
                       placeholder="kosong"
@@ -553,95 +506,12 @@ export default function ProfilePage() {
                     />
                   </div>
                   <p className="text-[10px] text-ink/45 mt-0.5">
-                    Diturunkan dari Program Studi / Jurusan yang terdaftar pada akun Anda.
+                    Diturunkan otomatis dari struktur Fakultas → Jurusan / Program Studi pada akun Anda.
                   </p>
                 </div>
               </div>
             </div>
           </GlassCard>
-
-          {/* Academic affiliation — for dosen/mahasiswa */}
-          {(isDosen || isMahasiswa) && (
-            <GlassCard>
-              <SectionHeader
-                number="03"
-                title="Afisiensi Akademik"
-                sub={isDosen
-                  ? "Pilih fakultas dan jurusan tempat Anda mengajar. Program studi opsional."
-                  : "Pilih fakultas, jurusan, dan program studi Anda."}
-              />
-              <div className="border-t border-hairline px-5 py-5 space-y-4">
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">Fakultas</Label>
-                    <select
-                      value={selectedFakulta}
-                      onChange={(e) => {
-                        setSelectedFakulta(e.target.value);
-                        setSelectedJurusan("");
-                        setSelectedProdi("");
-                      }}
-                      className="editorial-input w-full bg-transparent"
-                    >
-                      <option value="">Pilih fakultas</option>
-                      {fakultasList.map((f) => (
-                        <option key={f.id} value={f.name}>{f.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">Jurusan</Label>
-                    <select
-                      value={selectedJurusan}
-                      onChange={(e) => {
-                        setSelectedJurusan(e.target.value);
-                        setSelectedProdi("");
-                      }}
-                      disabled={!selectedFakulta}
-                      className="editorial-input w-full bg-transparent disabled:opacity-50"
-                    >
-                      <option value="">Pilih jurusan</option>
-                      {filteredJurusan.map((j) => (
-                        <option key={j.id} value={j.name}>{j.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                {!isDosen && (
-                  <div className="space-y-1.5 md:max-w-xs">
-                    <Label className="text-xs">Program Studi</Label>
-                    <select
-                      value={selectedProdi}
-                      onChange={(e) => setSelectedProdi(e.target.value)}
-                      disabled={!selectedJurusan && !selectedFakulta}
-                      className="editorial-input w-full bg-transparent disabled:opacity-50"
-                    >
-                      <option value="">Pilih program studi</option>
-                      {filteredProdi.map((p) => (
-                        <option key={p.id} value={p.name}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                {isDosen && (
-                  <p className="text-xs text-ink/55">
-                    Dosen mengajarkan per jurusan, tidak wajib memilih program studi.
-                  </p>
-                )}
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={saveAkademik}
-                    disabled={savingAkademik}
-                    className="editorial-cta disabled:opacity-50"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    {savingAkademik ? "Menyimpan..." : "Simpan"}
-                  </button>
-                </div>
-              </div>
-            </GlassCard>
-          )}
         </TabsContent>
 
         {/* ─── Security Tab ─── */}

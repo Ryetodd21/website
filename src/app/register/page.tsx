@@ -11,20 +11,12 @@ import {
   EyeOff,
   Loader2,
   X,
-  Plus,
   Download,
 } from "lucide-react";
 // ThemeToggle now rendered as a floating widget by PublicHeader itself.
 import { PublicHeader } from "@/components/layout/public-header";
 import { toast } from "sonner";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { getProgramStudi, createProgramStudi, type ProgramStudi, type Jurusan } from "@/lib/api";
+import { getProgramStudi, type ProgramStudi } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
@@ -72,16 +64,6 @@ export default function RegisterPage() {
   // ProgramStudi dropdown sourced from master list (admin-managed).
   const [prodiList, setProdiList] = useState<ProgramStudi[]>([]);
   const [prodiLoading, setProdiLoading] = useState(false);
-  const [prodiDialogOpen, setProdiDialogOpen] = useState(false);
-  const [newProdiCode, setNewProdiCode] = useState("");
-  const [newProdiName, setNewProdiName] = useState("");
-  const [newProdiDesc, setNewProdiDesc] = useState("");
-  // Jurusan picker for the dialog — required so prodi never becomes orphan
-  // (round-12 fix: previously `+ Tambah Prodi Baru` inserted a prodi with
-  // `jurusan_id=NULL`, which surfaced as the "Tanpa Jurusan" legacy section).
-  const [jurusanList, setJurusanList] = useState<Jurusan[]>([]);
-  const [newProdiJurusanId, setNewProdiJurusanId] = useState("");
-  const [prodiSubmitting, setProdiSubmitting] = useState(false);
 
   async function loadProdi() {
     setProdiLoading(true);
@@ -96,69 +78,11 @@ export default function RegisterPage() {
     }
   }
 
-  async function loadJurusan() {
-    // Pakai fetch langsung, bukan `getJurusan()`/apiFetch — endpoint ini
-    // memerlukan cookie admin, dan `apiFetch` me-redirect ke /login saat
-    // refresh token gagal. Halaman publik tidak boleh menendang user ke
-    // /login hanya karena Jurusan list belum tersedia; user yang belum
-    // login tetap harus bisa mendaftarkan akun dengan memilih prodi
-    // dari daftar publik.
-    try {
-      const res = await fetch(`${API_BASE}/api/jurusan`, {
-        credentials: "include",
-      });
-      if (!res.ok) return; // 401/403: tinggalkan dropdown kosong
-      const list: Jurusan[] = await res.json();
-      setJurusanList(list.filter((j) => j.is_active));
-    } catch {
-      // Endpoint tidak reachable (server down / DNS issue) — diam saja.
-      setJurusanList([]);
-    }
-  }
-
   useEffect(() => {
-    // Initial hydration: pull prodi + jurusan lists in parallel. setState is
-    // called inside the async loaders, not synchronously here.
+    // Initial hydration: pull prodi list.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadProdi();
-    loadJurusan();
   }, []);
-
-  async function submitNewProdi() {
-    if (!newProdiCode.trim() || !newProdiName.trim()) {
-      toast.error("Kode dan nama prodi wajib diisi");
-      return;
-    }
-    if (!newProdiJurusanId) {
-      // Round-12: prodi must belong to a jurusan so the master hierarchy
-      // stays clean (no "section tanpa jurusan" orphans).
-      toast.error("Pilih jurusan untuk prodi baru");
-      return;
-    }
-    setProdiSubmitting(true);
-    try {
-      const created = await createProgramStudi({
-        code: newProdiCode.trim().toUpperCase(),
-        name: newProdiName.trim(),
-        description: newProdiDesc.trim() || undefined,
-        // Round-12: parent jurusan is mandatory so prodi never lands in the
-        // orphan "Tanpa Jurusan" legacy section.
-        jurusan_id: newProdiJurusanId,
-      });
-      toast.success(`Prodi ${created.code} berhasil ditambahkan`);
-      setProdiDialogOpen(false);
-      setNewProdiCode("");
-      setNewProdiName("");
-      setNewProdiDesc("");
-      setNewProdiJurusanId("");
-      await loadProdi();
-      setJurusan(created.code);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Gagal menambah prodi");
-    } finally {
-      setProdiSubmitting(false);
-    }
-  }
 
   const strength = passwordStrength(password);
 
@@ -168,6 +92,7 @@ export default function RegisterPage() {
     fullName.trim() &&
     email.trim() &&
     identityNumber.trim() &&
+    jurusan.trim() &&
     username.trim() &&
     password.length >= 8 &&
     password === confirmPassword;
@@ -177,6 +102,8 @@ export default function RegisterPage() {
     if (!isFormValid) {
       if (!identityNumber.trim()) {
         toast.error(isDosen ? "NIP wajib diisi" : "NIM wajib diisi");
+      } else if (!jurusan.trim()) {
+        toast.error("Program studi / jurusan wajib dipilih");
       } else if (password !== confirmPassword) {
         toast.error("Password dan konfirmasi tidak cocok");
       } else if (password.length < 8) {
@@ -244,8 +171,8 @@ export default function RegisterPage() {
                 </h2>
                 <p className="text-base text-ink/75 leading-relaxed mt-6">
                   Permintaan akun <strong>{role === "mahasiswa" ? "Mahasiswa" : "Dosen PA"}</strong> atas nama{" "}
-                  <strong>{fullName}</strong> telah diterima. Admin akan menghubungi Anda
-                  dalam 1×24 jam ke depan.
+                  <strong>{fullName}</strong> telah diterima. Admin akan meninjau
+                  pendaftaran Anda dalam 1×24 jam hari kerja.
                 </p>
               </div>
 
@@ -253,7 +180,7 @@ export default function RegisterPage() {
                 {[
                   { k: "01", t: "Permohonan masuk", d: "Akun disimpan dengan status menunggu" },
                   { k: "02", t: "Verifikasi admin", d: "1×24 jam pada hari kerja" },
-                  { k: "03", t: "Aktivasi & login", d: "Notifikasi dikirim langsung ke Anda" },
+                  { k: "03", t: "Aktivasi & login", d: "Coba masuk secara berkala setelah admin mengaktifkan akun Anda" },
                 ].map((row) => (
                   <li key={row.k} className="grid grid-cols-12 gap-3 py-5 border-b border-hairline">
                     <span className="eyebrow-sm col-span-2">{row.k}</span>
@@ -490,18 +417,15 @@ export default function RegisterPage() {
                     </p>
                   </div>
                   <div>
-                    <label className="eyebrow block mb-2">Program Studi</label>
+                    <label className="eyebrow block mb-2">
+                      Program Studi <span className="text-ink">*</span>
+                    </label>
                     <select
                       value={jurusan}
-                      onChange={(e) => {
-                        if (e.target.value === "__add_new__") {
-                          setProdiDialogOpen(true);
-                          return;
-                        }
-                        setJurusan(e.target.value);
-                      }}
+                      onChange={(e) => setJurusan(e.target.value)}
                       className="editorial-input"
                       disabled={prodiLoading}
+                      required
                     >
                       <option value="">
                         {prodiLoading ? "Memuat prodi..." : "Pilih program studi"}
@@ -511,10 +435,11 @@ export default function RegisterPage() {
                           {p.code} · {p.name}
                         </option>
                       ))}
-                      <option value="__add_new__">+ Tambah Prodi Baru</option>
                     </select>
                     <p className="text-[10px] text-ink/45 mt-1.5">
-                      Pilih dari daftar atau tambahkan baru
+                      {!prodiLoading && prodiList.length === 0
+                        ? "Daftar program studi belum tersedia. Hubungi admin."
+                        : "Wajib memilih program studi / jurusan dari daftar"}
                     </p>
                   </div>
                   <div>
@@ -579,104 +504,6 @@ export default function RegisterPage() {
             </div>
           </ViewTransition>
         </div>
-
-        {/* Add new ProgramStudi dialog. Reachable from the + Tambah Prodi Baru
-            option in the Jurusan dropdown. Stays open until user submits or
-            cancels, then refreshes the list and selects the new entry. */}
-        <Dialog open={prodiDialogOpen} onOpenChange={setProdiDialogOpen}>
-          <DialogContent className="sm:max-w-md bg-paper border border-hairline rounded-none">
-            <DialogHeader>
-              <DialogTitle className="font-display text-xl text-ink">
-                Tambah Program Studi
-              </DialogTitle>
-              <p className="text-xs text-ink/55 mt-2 leading-relaxed">
-                Prodi baru akan masuk ke daftar master. Admin dapat menonaktifkan
-                dari pengaturan bila perlu.
-              </p>
-            </DialogHeader>
-            <div className="space-y-4 pt-2">
-              <div className="space-y-1.5">
-                <label className="eyebrow block text-ink">Kode Prodi</label>
-                <input
-                  placeholder="Contoh: IF, SI, MN"
-                  value={newProdiCode}
-                  onChange={(e) => setNewProdiCode(e.target.value)}
-                  className="editorial-input font-mono"
-                  maxLength={20}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="eyebrow block text-ink">Nama Prodi</label>
-                <input
-                  placeholder="Contoh: Informatika"
-                  value={newProdiName}
-                  onChange={(e) => setNewProdiName(e.target.value)}
-                  className="editorial-input"
-                  maxLength={120}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="eyebrow block text-ink">
-                  Jurusan <span className="text-ink">*</span>
-                </label>
-                <select
-                  value={newProdiJurusanId}
-                  onChange={(e) => setNewProdiJurusanId(e.target.value)}
-                  className="editorial-input"
-                  disabled={jurusanList.length === 0}
-                >
-                  <option value="">
-                    {jurusanList.length === 0
-                      ? "Jurusan belum dimuat (perlu login admin untuk memuat)"
-                      : "Pilih jurusan"}
-                  </option>
-                  {jurusanList.map((j) => (
-                    <option key={j.id} value={j.id}>
-                      {j.code} · {j.name}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[10px] text-ink/45 mt-1.5">
-                  Setiap prodi harus berada di bawah satu jurusan. Admin
-                  dapat menambahkan jurusan dari Pengaturan.
-                </p>
-              </div>
-              <div className="space-y-1.5">
-                <label className="eyebrow block text-ink">Deskripsi (opsional)</label>
-                <input
-                  placeholder="Catatan singkat tentang prodi"
-                  value={newProdiDesc}
-                  onChange={(e) => setNewProdiDesc(e.target.value)}
-                  className="editorial-input"
-                  maxLength={255}
-                />
-              </div>
-            </div>
-            <DialogFooter className="gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setProdiDialogOpen(false)}
-                className="editorial-ghost"
-                disabled={prodiSubmitting}
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={submitNewProdi}
-                className="editorial-cta"
-                disabled={prodiSubmitting || !newProdiCode.trim() || !newProdiName.trim() || !newProdiJurusanId}
-              >
-                {prodiSubmitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-                Tambah Prodi
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       </main>
     </div>
   );

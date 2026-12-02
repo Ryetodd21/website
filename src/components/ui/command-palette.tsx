@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, History, LogOut, RefreshCw, Search, Users, X } from "lucide-react";
+import { ArrowRight, LogOut, RefreshCw, Search, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch, logout } from "@/lib/api";
 import { useUserProfile } from "@/lib/user-profile";
@@ -169,12 +169,6 @@ export function CommandPalette() {
               onClick={() => { changeOpen(false); window.location.reload(); }}
               className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left hover:bg-muted"
             ><RefreshCw className="size-5" aria-hidden="true" />Muat ulang halaman</button>
-
-            <button
-              type="button"
-              onClick={() => go("/changelog")}
-              className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left hover:bg-muted"
-            ><History className="size-5" aria-hidden="true" />Catatan pembaruan</button>
 
             <button
               type="button"

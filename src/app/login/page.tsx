@@ -84,6 +84,9 @@ export default function LoginPage() {
                     </label>
                     <button
                       type="button"
+                      onClick={() =>
+                        toast.info("Hubungi Admin atau Operator Jurusan untuk mereset password akun Anda.")
+                      }
                       className="text-xs text-ink/60 hover:text-ink transition-colors"
                     >
                       Lupa password?

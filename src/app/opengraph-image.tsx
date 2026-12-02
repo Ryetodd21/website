@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "Monitor UNG, Sistem Monitoring Real-Time Mahasiswa";
+export const alt = "Monitor UNG: waktu layar dan jadwal kuliah";
 export const contentType = "image/png";
 export const size = { width: 1200, height: 630 };
 
@@ -49,7 +49,7 @@ export default function OpenGraphImage() {
               maxWidth: 980,
             }}
           >
-            Sistem Monitoring Real-Time Distraksi Mahasiswa.
+            Waktu layar dan jadwal kuliah.
           </div>
           <div
             style={{
@@ -61,8 +61,8 @@ export default function OpenGraphImage() {
               lineHeight: 1.3,
             }}
           >
-            PCA + K-Means untuk klasterisasi pola screen time, sosmed, dan game
-            mahasiswa Universitas Negeri Gorontalo.
+            Ringkasan harian di Android untuk mahasiswa. Riwayat per kelas
+            untuk bimbingan bersama dosen.
           </div>
         </div>
 

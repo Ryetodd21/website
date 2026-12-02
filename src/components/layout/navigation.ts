@@ -1,4 +1,4 @@
-import { Activity, BrainCircuit, ChartColumn, GraduationCap, History, LayoutDashboard, Settings, SlidersHorizontal, UserRound, Users } from "lucide-react";
+import { Activity, BrainCircuit, ChartColumn, GraduationCap, History, LayoutDashboard, ListChecks, Settings, SlidersHorizontal, UserRound, Users } from "lucide-react";
 
 export const staffNavigation = [
   { label: "Ringkasan", href: "/dashboard", icon: LayoutDashboard, group: "Utama" },
@@ -10,6 +10,7 @@ export const staffNavigation = [
   { label: "Akademik", href: "/akademik", icon: GraduationCap, group: "Analisis & akademik" },
   { label: "Model Analisis", href: "/models", icon: SlidersHorizontal, group: "Pengelolaan" },
   { label: "Pengaturan", href: "/settings", icon: Settings, group: "Pengelolaan" },
+  { label: "Changelog", href: "/dashboard/changelog", icon: ListChecks, group: "Pengelolaan" },
 ];
 
 export const accountNavigation = { label: "Akun Saya", href: "/profile", icon: UserRound, group: "Akun" };

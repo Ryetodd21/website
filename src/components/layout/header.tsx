@@ -21,7 +21,8 @@ export function Header() {
   const router = useRouter();
   const { profile } = useUserProfile();
   const [loggingOut, setLoggingOut] = useState(false);
-  const title = [...staffNavigation, accountNavigation].find(item => pathname === item.href || pathname.startsWith(item.href + "/"))?.label ?? "Monitor UNG";
+  const items = [...staffNavigation, accountNavigation];
+  const title = (items.find(item => pathname === item.href) ?? items.find(item => pathname.startsWith(item.href + "/")))?.label ?? "Monitor UNG";
   const isStaff = STAFF_ROLES.includes(profile.role.toLowerCase().trim());
 
   async function handleLogout() {

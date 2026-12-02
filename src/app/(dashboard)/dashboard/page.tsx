@@ -58,14 +58,20 @@ export default function DashboardPage() {
   }), []);
 
   const resources = [summary, daily, weekly, monthly, geofence, models];
+  const reloadSummary = summary.reload;
+  const reloadDaily = daily.reload;
+  const reloadWeekly = weekly.reload;
+  const reloadMonthly = monthly.reload;
+  const reloadGeofence = geofence.reload;
+  const reloadModels = models.reload;
 
   useEffect(() => {
     const handleFilterChanged = () => {
-      [summary, daily, weekly, monthly, geofence, models].forEach((r) => r.reload());
+      [reloadSummary, reloadDaily, reloadWeekly, reloadMonthly, reloadGeofence, reloadModels].forEach((reload) => reload());
     };
     window.addEventListener("academic-filter-changed", handleFilterChanged);
     return () => window.removeEventListener("academic-filter-changed", handleFilterChanged);
-  }, [summary, daily, weekly, monthly, geofence, models]);
+  }, [reloadSummary, reloadDaily, reloadWeekly, reloadMonthly, reloadGeofence, reloadModels]);
   const busy = resources.some(resource => resource.pending);
   const stats = summary.data;
   const summaryStart = stats ? new Date(new Date(`${stats.date}T00:00:00Z`).getTime() - 7 * 86400000).toISOString().slice(0, 10) : null;
@@ -80,7 +86,7 @@ export default function DashboardPage() {
       { kategori: "Sudah sinkron", nilai: stats.active_students_week, satuan: "mahasiswa", periode: summaryPeriod },
       { kategori: "Belum sinkron", nilai: stats.pending_students, satuan: "mahasiswa", periode: summaryPeriod },
       { kategori: "Rerata waktu layar", nilai: stats.avg_screen_time_today_min, satuan: "menit", periode: stats.date },
-      { kategori: "Rerata log mobile per mahasiswa", nilai: stats.avg_unlock_count_today, satuan: "log", periode: stats.date },
+      { kategori: "Rerata buka kunci per mahasiswa", nilai: stats.avg_unlock_count_today, satuan: "kali", periode: stats.date },
       { kategori: "Data sinkronisasi mahasiswa-hari", nilai: stats.app_logs_week, satuan: "baris", periode: summaryPeriod },
       { kategori: "Log data simulasi", nilai: stats.seed_logs_week, satuan: "log", periode: summaryPeriod },
     ] : []),

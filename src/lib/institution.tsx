@@ -24,14 +24,14 @@ const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
 
 interface Ctx {
   profile: InstitutionProfile;
-  setProfile: (p: InstitutionProfile) => void;
+  setProfile: (p: InstitutionProfile) => Promise<void>;
   resetProfile: () => void;
   isLoaded: boolean;
 }
 
 const InstitutionContext = createContext<Ctx>({
   profile: DEFAULT,
-  setProfile: () => {},
+  setProfile: async () => {},
   resetProfile: () => {},
   isLoaded: false,
 });
@@ -144,14 +144,10 @@ export function InstitutionProvider({ children }: { children: ReactNode }) {
       .finally(() => setIsLoaded(true));
   }, []);
 
-  const setProfile = useCallback((p: InstitutionProfile) => {
+  const setProfile = useCallback(async (p: InstitutionProfile) => {
+    await updateInstitutionSettings(toBackend(p));
     writeLocal(p);
     setProfileState(p);
-    // Persist to DB for other users. Write locally first so UI updates
-    // immediately even if the API call takes a moment.
-    updateInstitutionSettings(toBackend(p)).catch(() => {
-      // Best-effort — if it fails, localStorage still holds the value
-    });
   }, []);
 
   const resetProfile = useCallback(() => {
@@ -175,7 +171,7 @@ export function InstitutionProvider({ children }: { children: ReactNode }) {
 export function useInstitution() {
   const ctx = useContext(InstitutionContext);
   if (!ctx) {
-    return { profile: DEFAULT, setProfile: () => {}, resetProfile: () => {}, isLoaded: false } as Ctx;
+    return { profile: DEFAULT, setProfile: async () => {}, resetProfile: () => {}, isLoaded: false } as Ctx;
   }
   return ctx;
 }

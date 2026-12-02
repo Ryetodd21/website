@@ -27,6 +27,11 @@ function hooks() {
       return slots[i] ?? (slots[i] = { current: initial });
     },
     useCallback(callback) { return callback; },
+    useEffectEvent(callback) {
+      const ref = api.useRef(callback);
+      ref.current = callback;
+      return (...args) => ref.current(...args);
+    },
     useEffect(effect, deps) {
       const i = cursor++;
       const prior = slots[i];
@@ -61,7 +66,89 @@ function nodes(tree, predicate) {
 const find = (tree, predicate) => { const result = nodes(tree, predicate)[0]; assert.ok(result, 'Expected UI element'); return result; };
 const text = tree => typeof tree === 'string' || typeof tree === 'number' ? String(tree) : Array.isArray(tree) ? tree.map(text).join(' ') : tree?.props ? text(tree.props.children) : '';
 
+async function checkLogFeed() {
+  const h = hooks(), history = [], directories = [], window = new EventTarget();
+  const limits = { LOGS_BUFFER_SIZE: 5, LOG_HISTORY_FETCH_SIZE: 4, LOG_STUDENT_LIMIT: 10 };
+  let push, subscriptions = 0, prodi = 'a';
+  const api = load('src/lib/api.ts', {}, { process: { env: {} }, fetch: (path, options) => {
+    const request = { ...deferred(), ...options };
+    const queue = path.startsWith('/api/logs/history?') ? history : directories;
+    assert.ok(queue === history || path.startsWith('/api/students?'));
+    assert.equal(request.headers['x-program-studi-id'], prodi);
+    queue.push(request);
+    return request.promise.then(items => ({ ok: true, status: 200, json: async () => ({ items }) }));
+  } });
+  api.setAcademicScopeHeaders('all', prodi);
+  api.subscribeLogsStreamWebSocket = fn => { push = fn; subscriptions++; return () => subscriptions--; };
+  const academic = load('src/lib/academic-filter.tsx', { '@/lib/api': api, '@/lib/user-profile': {} });
+  academic.useAcademicFilter = () => ({ selectedJurusanId: 'all', selectedProdiId: prodi, prodiList: [] });
+  const base = 'src/app/(dashboard)/logs/';
+  const hook = load(base + 'use-log-feed.ts', { react: h.api, '@/lib/api': api, '@/lib/academic-filter': academic,
+    '@/lib/limits': limits, './log-feed': load(base + 'log-feed.ts', { '@/lib/limits': limits }) }, { window });
+  const Page = load(base + 'page.tsx', { react: h.api, './use-log-feed': hook,
+    '@/components/ui/sortable-header': { SortableHeader: 'SortableHeader', useSort: () => ({ sorted: items => items }) } }).default;
+  const page = () => h.render(Page);
+  function snapshot(count) {
+    const tree = page();
+    const header = find(tree, node => node.type === 'PageHeader');
+    const csv = find(header.props.rightActions, node => node.type === 'DownloadButton').props.data;
+    assert.equal(csv.length, count, 'Export must reflect current scope');
+    assert.equal(nodes(tree, node => node.type === 'TableRow' && node.key != null).length, count);
+    for (const label of ['Total Log', 'Diproses']) {
+      assert.equal(find(tree, node => node.type === 'MetricCard' && node.props.label === label).props.value, String(count));
+    }
+    return csv;
+  }
+  function select(id) {
+    prodi = id; api.setAcademicScopeHeaders('all', id);
+    window.dispatchEvent(new Event('academic-filter-changed'));
+  }
+  const app = { type: 'app_log', student_id: 's', log_date: '2026-11-18', program_studi_id: 'a', total_screen_time_minutes: 21 };
+  const loc = { type: 'location_log', student_id: 's', recorded_at: '2026-11-18T08:00:00.000001+08:00', latitude: 0, longitude: 1, program_studi_id: 'a' };
+  snapshot(0);
+  push({ ...app, log_id: '1' });
+  push({ ...loc, log_id: '1' }); // Same ID in different tables.
+  history[0].resolve([
+    { ...app, type: 'app_usage', schedule_id: 'slot1', log_id: '1', total_screen_time_minutes: 1, student_name: 'Nama uji' },
+    { ...app, type: 'app_usage', schedule_id: 'slot2', log_id: '2' },
+    { ...loc, type: 'location', log_id: '1' },
+  ]); await flush();
+  assert.equal(snapshot(3).find(r => r.nama === 'Nama uji').screen_time, '21m', 'Late REST fills names without replacing live totals');
+  push({ ...app, log_id: '1', total_screen_time_minutes: 41 });
+  push({ ...loc, log_id: '1' });
+  assert.equal(snapshot(3).find(r => r.nama === 'Nama uji').screen_time, '41m');
+  // REST with IDs, legacy WS with enough information to resolve a single row.
+  push({ ...app, schedule_id: 'slot2', total_screen_time_minutes: 32 });
+  push({ ...loc, recorded_at: '2026-11-18T00:00:00.000001Z' });
+  assert.ok(snapshot(3).some(r => r.screen_time === '32m'));
+  push({ ...loc, recorded_at: '2026-11-18T00:00:00.000002Z' }); snapshot(4);
+  // No schedule and no ID: refetch, never overwrite another class.
+  push(app); snapshot(4); assert.equal(history.length, 2);
+  select('b'); snapshot(0);
+  assert.ok(history[1].signal.aborted && directories[0].signal.aborted);
+  push({ ...app, log_id: 'a' }); snapshot(0);
+  push({ ...app, log_id: 'b', program_studi_id: 'b' });
+  history[2].resolve([]); await flush(); snapshot(1);
+  history[1].resolve([{ ...app, type: 'app_usage', student_name: 'Scope lama' }]);
+  directories[0].resolve([{ id: 's', full_name: 'Direktori lama' }]); await flush();
+  assert.equal(snapshot(1)[0].nama, 's');
+  push({ ...app, program_studi_id: null, student_id: 'unknown', log_id: 'unknown' }); snapshot(1);
+  assert.equal(history.length, 4, 'Unknown scope refreshes scoped history');
+  select('a'); history[4].resolve([]); await flush(); snapshot(0);
+  push({ ...app, schedule_id: 'slot1' }); push({ ...app, schedule_id: 'slot2' });
+  push({ ...app, schedule_id: null }); push({ ...app, schedule_id: 'slot2' }); snapshot(3);
+  for (let i = 0; i < 7; i++) push({ ...loc, log_id: `fix-${i}` }); snapshot(5);
+  push(app); const pending = history.at(-1);
+  const actions = find(page(), node => node.type === 'PageHeader').props.rightActions;
+  find(actions, node => node.type === 'Button').props.onClick(); snapshot(0);
+  assert.ok(pending.signal.aborted); pending.resolve([{ ...loc, type: 'location' }]); await flush(); snapshot(0);
+  push({ ...loc, log_id: 'fix-6' }); snapshot(1);
+  assert.equal(subscriptions, 1); h.unmount(); assert.equal(subscriptions, 0);
+}
+
 async function main() {
+  await checkLogFeed();
+  console.log('PASS /logs: REST + WS identity, schedules, location replay, scope/empty/stale history, live during load, counts/export, buffer/clear');
   const metricHooks = hooks(), frames = new Map();
   let frameId = 0, reducedMotion = false;
   const { AnimatedMetricValue } = load('src/components/ui/animated-metric-value.tsx', {
@@ -96,7 +183,11 @@ async function main() {
     react: modelHooks.api,
     '@/components/ui/sortable-header': { SortableHeader: 'SortableHeader', useSort: () => ({ sorted: rows => rows }) },
     '@/lib/limits': { CLUSTER_POINTS_LIMIT: 100 },
-    '@/lib/api': { apiFetch(path, options) {
+    '@/lib/user-profile': { useUserProfile: () => ({ profile: { role: 'admin' } }) },
+    '@/lib/api': {
+      getModelConfig: () => Promise.resolve({ pca_n_components: 2, kmeans_n_clusters: 4 }),
+      getTrainingProgress: () => Promise.resolve({ active: false }),
+      apiFetch(path, options) {
       if (path === '/api/models/history') return Promise.resolve([{ id: modelId, version_number: 1, is_active: true, status: 'completed', dataset_size: 12, training_date: '2026-11-13', pca_n_components: 2, kmeans_n_clusters: 4, cluster_distribution: {}, cluster_labels: {} }]);
       const request = { ...deferred(), signal: options.signal }; pointRequests.push(request); return request.promise;
     } },
