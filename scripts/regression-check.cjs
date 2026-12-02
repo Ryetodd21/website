@@ -23,7 +23,12 @@ function load(file, globals = {}, names) {
 
 function client(fetch, relay = "") {
   const sockets = [], timers = new Map(), events = [];
-  const storage = new Map([["user_profile_v1", "previous-user"], ["monitor-ung-theme", "dark"]]);
+  const storage = new Map([
+    ["user_profile_v1", "previous-user"],
+    ["monitor_ung_notif_prefs_v1", '{"trainingFailed":false}'],
+    ["monitor_ung_notif_seen_v1", '{"read":["n1"],"dismissed":["n2"]}'],
+    ["monitor-ung-theme", "dark"],
+  ]);
   const window = {
     location: { origin: "https://example.invalid", href: "/reports", replace(url) { this.href = url; } },
     localStorage: { removeItem: key => storage.delete(key) },
@@ -78,6 +83,8 @@ async function main() {
   const loggedOut = client(async () => response(200));
   await loggedOut.api.logout();
   assert.equal(loggedOut.storage.has("user_profile_v1"), false);
+  assert.equal(loggedOut.storage.has("monitor_ung_notif_prefs_v1"), false);
+  assert.equal(loggedOut.storage.has("monitor_ung_notif_seen_v1"), false);
   assert.equal(loggedOut.storage.get("monitor-ung-theme"), "dark");
   assert.equal(loggedOut.events.length, 1);
 

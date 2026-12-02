@@ -103,18 +103,13 @@ export default function SettingsPage() {
   const visibleTabs = TABS.filter((t) => !t.adminOnly || isAdmin);
 
   const [notifications, setNotifications] = useState(() => {
-    if (typeof window === "undefined") {
-      return { trainingFailed: true, newStudent: true, reportReady: false };
-    }
+    const defaults = { trainingFailed: true, newStudent: true, reportReady: false };
+    if (typeof window === "undefined") return defaults;
     try {
-      const saved = localStorage.getItem("notification_prefs");
-      return saved ? JSON.parse(saved) : {
-        trainingFailed: true,
-        newStudent: true,
-        reportReady: false,
-      };
+      const saved = localStorage.getItem("monitor_ung_notif_prefs_v1") ?? localStorage.getItem("notification_prefs");
+      return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
     } catch {
-      return { trainingFailed: true, newStudent: true, reportReady: false };
+      return defaults;
     }
   });
 
@@ -255,7 +250,13 @@ function NotificationsTab({
           type="button"
           className="editorial-cta"
           onClick={() => {
-            localStorage.setItem("notification_prefs", JSON.stringify(value));
+            try {
+              const existing = JSON.parse(localStorage.getItem("monitor_ung_notif_prefs_v1") || "{}") as Record<string, boolean>;
+              localStorage.setItem("monitor_ung_notif_prefs_v1", JSON.stringify({ ...existing, ...value }));
+              localStorage.removeItem("notification_prefs");
+            } catch {
+              localStorage.setItem("monitor_ung_notif_prefs_v1", JSON.stringify(value));
+            }
             toast.success("Preferensi notifikasi disimpan");
           }}
         >

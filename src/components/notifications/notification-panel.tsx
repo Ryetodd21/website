@@ -61,16 +61,12 @@ function saveSeenState(read: Set<string>, dismissed: Set<string>) {
 }
 
 function loadNotifFilters(): Record<string, boolean> {
-  const merged: Record<string, boolean> = {};
-  for (const key of ["notification_prefs", "monitor_ung_notif_prefs_v1"]) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) Object.assign(merged, JSON.parse(raw) as Record<string, boolean>);
-    } catch {
-      // ignore malformed storage
-    }
+  try {
+    const raw = localStorage.getItem("monitor_ung_notif_prefs_v1") ?? localStorage.getItem("notification_prefs");
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
   }
-  return merged;
 }
 
 type NotificationKind =
@@ -411,36 +407,28 @@ export function NotificationPanel() {
                 <div className="px-4 py-2 border-b divider-soft bg-ink/[0.015]">
                   <span className="eyebrow-sm text-ink/45">Aktivitas User</span>
                 </div>
-                {items.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-12 text-center px-4">
-                    <Inbox className="h-8 w-8 text-ink/20 mb-3" />
-                    <p className="text-sm text-ink/55">Tidak ada notifikasi</p>
-                    <p className="text-xs text-ink/35 mt-1">Anda sudah update dengan semuanya</p>
-                  </div>
-                ) : (
-                  <div>
-                    {today.length > 0 && (
-                      <div>
-                        <div className="px-4 py-2">
-                          <span className="eyebrow-sm text-ink/40">Hari Ini</span>
-                        </div>
-                        <div>
-                          {today.map((n, i) => renderItem(n, serverItems.length + i))}
-                        </div>
+                <div>
+                  {today.length > 0 && (
+                    <div>
+                      <div className="px-4 py-2">
+                        <span className="eyebrow-sm text-ink/40">Hari Ini</span>
                       </div>
-                    )}
-                    {earlier.length > 0 && (
                       <div>
-                        <div className="px-4 py-2">
-                          <span className="eyebrow-sm text-ink/40">Sebelumnya</span>
-                        </div>
-                        <div>
-                          {earlier.map((n, i) => renderItem(n, serverItems.length + today.length + i))}
-                        </div>
+                        {today.map((n, i) => renderItem(n, serverItems.length + i))}
                       </div>
-                    )}
-                  </div>
-                )}
+                    </div>
+                  )}
+                  {earlier.length > 0 && (
+                    <div>
+                      <div className="px-4 py-2">
+                        <span className="eyebrow-sm text-ink/40">Sebelumnya</span>
+                      </div>
+                      <div>
+                        {earlier.map((n, i) => renderItem(n, serverItems.length + today.length + i))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

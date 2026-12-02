@@ -287,7 +287,14 @@ export async function logout() {
 export function clearUserCache() {
   setAcademicScopeHeaders(null, null);
   if (typeof window === "undefined") return;
-  for (const key of ["user_profile_v1", "institution_profile_v1", "notification_prefs", "command-palette-recents"]) {
+  for (const key of [
+    "user_profile_v1",
+    "institution_profile_v1",
+    "notification_prefs",
+    "monitor_ung_notif_prefs_v1",
+    "monitor_ung_notif_seen_v1",
+    "command-palette-recents",
+  ]) {
     try { window.localStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
   }
   window.dispatchEvent(new StorageEvent("storage", { key: null }));
