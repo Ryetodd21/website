@@ -274,8 +274,8 @@ async function main() {
   const sintaCalls = [];
   let sintaReply = deferred();
   let currentRole = 'mahasiswa';
-  const SintaAssistant = load('src/components/sinta/sinta-assistant.tsx', {
-    react: sintaHooks.api,
+  const loadSinta = (reactApi, overrides = {}, globals = {}) => load('src/components/sinta/sinta-assistant.tsx', {
+    react: reactApi,
     'next/image': { default: props => ({ type: 'img', props }) },
     'next/navigation': { usePathname: () => '/dashboard' },
     '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
@@ -289,16 +289,21 @@ async function main() {
       synthesizeSintaTts() { return Promise.reject(new Error('offline')); },
       transcribeSintaSpeech() { return Promise.resolve({ text: 'test speech', lang: 'en-us', engine: 'vosk' }); },
     },
-  }).SintaAssistant;
+    ...overrides,
+  }, globals).SintaAssistant;
+  const SintaAssistant = loadSinta(sintaHooks.api);
   assert.equal(sintaHooks.render(SintaAssistant), null, 'Mahasiswa must not see Tanya Sinta widget');
   currentRole = 'dosen';
   const renderSinta = () => sintaHooks.render(SintaAssistant);
   const launcher = find(renderSinta(), node => node.type === 'button' && String(node.props?.['aria-label'] || '').includes('Aktifkan Tanya Sinta'));
   assert.ok(launcher, 'Dosen sees floating Tanya Sinta launcher');
   launcher.props.onClick();
+  const sintaImgSrc = () => find(renderSinta(), node => typeof node.props?.src === 'string' && node.props.src.startsWith('/sinta/')).props.src;
+  assert.match(sintaImgSrc(), /^\/sinta\/frames\/sinta_/, 'Open panel during greeting must render expression frame, not idle loop');
   const draft = value => find(renderSinta(), node => node.props?.id === 'sinta-question').props.onChange({ target: { value } });
   const send = () => find(renderSinta(), node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   draft('Tombol unduh ringkasan itu apa?'); send(); send();
+  assert.match(sintaImgSrc(), /^\/sinta\/frames\/sinta_/, 'Open panel while loading must render thinking frame, not idle loop');
   assert.equal(sintaCalls.length, 1, 'Double submit must not duplicate Sinta request');
   assert.equal(sintaCalls[0].payload.current_route, '/dashboard');
   sintaReply.reject(new Error('synthetic outage')); await flush();
@@ -330,6 +335,47 @@ async function main() {
   assert.equal(find(renderSinta(), node => node.props?.id === 'sinta-question').props.value, 'Pertanyaan dibatalkan');
   draft('x'.repeat(1001)); send(); assert.equal(sintaCalls.length, 3);
   sintaHooks.unmount();
+
+  const audioHooks = hooks();
+  const elapsedSamples = [];
+  let audioReply = deferred();
+  let nextFrame = null;
+  const SintaWithAudio = loadSinta(audioHooks.api, {
+    '@/lib/sinta-frames': {
+      ...sintaFrames,
+      resolveSpeakingFrame(params) { elapsedSamples.push(params.elapsedMs); return sintaFrames.resolveSpeakingFrame(params); },
+    },
+    '@/lib/api': {
+      getSintaCatalog() { return Promise.resolve({ items: [], recommended: [], total: 0, live_tts_enabled: false }); },
+      askSinta() { return audioReply.promise; },
+      synthesizeSintaTts() { return Promise.reject(new Error('offline')); },
+      transcribeSintaSpeech() { return Promise.resolve({ text: '', lang: 'id', engine: 'vosk' }); },
+    },
+  }, {
+    Audio: class { constructor() { this.currentTime = 0.2; this.paused = false; this.ended = false; } play() { return Promise.resolve(); } pause() {} },
+    requestAnimationFrame(fn) { nextFrame = fn; return 1; },
+    cancelAnimationFrame() { nextFrame = null; },
+  });
+  const renderAudioSinta = () => audioHooks.render(SintaWithAudio);
+  find(renderAudioSinta(), node => node.type === 'button' && String(node.props?.['aria-label'] || '').includes('Aktifkan Tanya Sinta')).props.onClick();
+  const sendAudioAsk = () => {
+    find(renderAudioSinta(), node => node.props?.id === 'sinta-question').props.onChange({ target: { value: 'Halo Sinta' } });
+    find(renderAudioSinta(), node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  };
+  sendAudioAsk();
+  audioReply.resolve({ source: 'bank', entry_id: 'sinta_intro', domain: 'sinta', route: '*', title: 'Intro', category: 'guide', markdown: 'Halo', spoken_text: 'Halo', audio_url: '/sinta/audio/sinta_intro.mp3', duration_ms: 8000, segments: segs, visemes: vis, related: [] });
+  await flush();
+  assert.ok(nextFrame, 'Audio playback must schedule requestAnimationFrame');
+  nextFrame();
+  assert.equal(elapsedSamples[0], 200, 'Single-file multi-segment audio must start at 0ms, not segments[1].start_ms');
+  assert.equal(find(renderAudioSinta(), node => typeof node.props?.src === 'string' && node.props.src.startsWith('/sinta/')).props.src, '/sinta/frames/sinta_0046.webp');
+  audioReply = deferred(); sendAudioAsk();
+  audioReply.resolve({ source: 'bank', entry_id: 'one_seg', domain: 'sinta', route: '*', title: 'One', category: 'guide', markdown: 'Satu', spoken_text: 'Satu', audio_url: '/sinta/audio/one.mp3', duration_ms: 4000, segments: [segs[0]], visemes: vis, related: [] });
+  await flush();
+  assert.ok(nextFrame, 'Single-segment audio playback must schedule requestAnimationFrame');
+  nextFrame();
+  assert.equal(elapsedSamples[1], 200, 'Single-segment audio must not produce NaN elapsedMs');
+  audioHooks.unmount();
 
   const apiSource = fs.readFileSync('src/lib/api.ts', 'utf8');
   assert.match(apiSource, /signal: options\?\.signal/);

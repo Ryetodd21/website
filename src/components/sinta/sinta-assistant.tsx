@@ -166,6 +166,12 @@ export function SintaAssistant() {
   const isLoading = pendingQuestion !== null;
   const isSpeaking = speakingMessageId !== null;
   const pageTitle = ROUTE_LABELS[pathname] ?? "Workspace Staf";
+  const canRunIdleLoop =
+    isStaff &&
+    !isSpeaking &&
+    !greetingActive &&
+    !reducedMotion &&
+    !(isOpen && (isLoading || isTranscribing || isRecording || isTypingInput));
 
   const stopPlayback = useCallback(() => {
     ttsAbortRef.current?.abort();
@@ -337,7 +343,7 @@ export function SintaAssistant() {
 
   // Idle art loop is separate from expression poses; switch back via neutral before speech.
   useEffect(() => {
-    if (!isStaff || isSpeaking || greetingActive || reducedMotion) return;
+    if (!canRunIdleLoop) return;
     let index = 0;
     let timerId: ReturnType<typeof setTimeout>;
     const tick = () => {
@@ -347,7 +353,7 @@ export function SintaAssistant() {
     };
     timerId = setTimeout(tick, 0);
     return () => clearTimeout(timerId);
-  }, [isStaff, isOpen, isSpeaking, greetingActive, isLoading, isTranscribing, isRecording, isTypingInput, reducedMotion]);
+  }, [canRunIdleLoop]);
 
   // Mesin animasi IDLE: dibedakan antara PRA-AKTIF (standby) vs SESUDAH AKTIF (idle/mengetik/berpikir)
   useEffect(() => {
@@ -471,11 +477,12 @@ export function SintaAssistant() {
         const audioUrls = audioSrc.split("|").filter(Boolean);
         const audio = new Audio();
         let audioIndex = 0;
+        let currentStartMs = 0;
         audioRef.current = audio;
         const syncAudioFrame = () => {
           if (!aliveRef.current || audioRef.current !== audio) return;
           if (audio.ended || audio.paused) return;
-          const elapsed = audio.currentTime * 1000 + segments[audioIndex]?.start_ms;
+          const elapsed = audio.currentTime * 1000 + currentStartMs;
           const resolved = resolveSpeakingFrame({ elapsedMs: elapsed, segments, visemes, reducedMotion });
           setFrame(resolved.frame);
           if (resolved.activeSegment) {
@@ -490,7 +497,10 @@ export function SintaAssistant() {
             setSpeakingMessageId(null);
             return;
           }
-          audio.src = audioUrls[audioIndex++];
+          const clipIndex = audioIndex;
+          audioIndex += 1;
+          currentStartMs = audioUrls.length > 1 ? (segments[clipIndex]?.start_ms ?? 0) : 0;
+          audio.src = audioUrls[clipIndex];
           try {
             await audio.play();
             if (aliveRef.current && audioRef.current === audio) {
@@ -722,7 +732,7 @@ export function SintaAssistant() {
           : frame
     : frame;
 
-  const displayIdleFrame = !isOpen && launcherHovered ? null : idleFrame;
+  const displayIdleFrame = canRunIdleLoop && !(!isOpen && launcherHovered) ? idleFrame : null;
   const displayCaption = !isSpeaking
     ? !isOpen
       ? launcherHovered
