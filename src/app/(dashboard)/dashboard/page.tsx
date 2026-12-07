@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { Activity, ArrowRight, BrainCircuit, ChartColumn, Clock3, MapPin, MapPinOff, RefreshCw, Smartphone, Hourglass, Users } from "lucide-react";
+import { Activity, ArrowRight, ChartColumn, Clock3, MapPin, MapPinOff, MessageCircleQuestion, RefreshCw, Smartphone, Hourglass, Users } from "lucide-react";
 import { getClusterTrends, getDashboardSummary, getGeofenceSummary, getModelHistory, getScreenTimeTrends, subscribeLogsStreamWebSocket } from "@/lib/api";
 import { eventInAcademicScope, useAcademicFilter } from "@/lib/academic-filter";
 import { useUserProfile } from "@/lib/user-profile";
@@ -107,14 +107,14 @@ export default function DashboardPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7 sm:space-y-8">
       <PageHeader title="Ringkasan aktivitas belajar" subtitle="Pantau keterisian data, pahami pola, lalu tentukan tindak lanjut." connected={connected} rightActions={<div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => resources.forEach(resource => resource.reload())} disabled={busy} className="min-h-11 gap-2 bg-card"><RefreshCw className={busy ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} aria-hidden="true" />{busy ? "Memuat..." : "Perbarui"}</Button>
         {downloadData.length > 0 && !busy && <DownloadButton data={downloadData} columns={[{ key: "kategori", label: "Kategori" }, { key: "nilai", label: "Nilai" }, { key: "satuan", label: "Satuan" }, { key: "periode", label: "Periode" }]} filename="ringkasan-monitor-ung" title="Ringkasan Aktivitas Belajar" label="Unduh ringkasan" className="min-h-11 gap-2 rounded-lg bg-card text-sm" institution={{ name: institution.universityName || "Universitas Negeri Gorontalo", faculty: institution.faculty, program: institution.program }} downloadedBy={{ name: profile.fullName, role: profile.role }} />}
       </div>} />
 
       <section aria-label="Ringkasan mahasiswa" aria-busy={summary.pending}>
-        <p className="mb-3 text-sm text-muted-foreground">Periode sinkronisasi: {summaryPeriod}</p>
+        <p className="dashboard-section-label mb-3">Ringkasan · {summaryPeriod}</p>
         <DataState error={summary.error} onRetry={summary.reload}>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <MetricCard icon={Users} label="Mahasiswa terdaftar" value={stats ? number(stats.total_registered) : null} sub="Seluruh mahasiswa terdaftar" pending={summary.pending} />
@@ -142,7 +142,7 @@ export default function DashboardPage() {
       <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <GlassCard className="min-w-0" >
           <SectionHeader title="Waktu layar harian" sub="Rata-rata penggunaan dalam menit, 7 hari terakhir." right={<Clock3 className="size-5 text-primary" aria-hidden="true" />} />
-          <div className="px-3 pb-3 sm:px-5" aria-busy={daily.pending}>
+          <div className="dashboard-chart-frame" aria-busy={daily.pending}>
             {daily.pending && daily.data && <p role="status" className="text-sm text-muted-foreground">Memperbarui grafik...</p>}
             <DataState pending={daily.pending && !daily.data} error={daily.error} onRetry={daily.reload} empty={!daily.pending && !daily.data?.trends.some(row => row.log_count > 0) && "Grafik tersedia setelah data penggunaan mahasiswa diterima."}>
               <ScreenTimeChart data={(daily.data?.trends ?? []).map(row => ({ label: row.label, value: row.avg_duration_min }))} />
@@ -151,7 +151,7 @@ export default function DashboardPage() {
         </GlassCard>
         <GlassCard className="min-w-0">
           <SectionHeader title="Sebaran kelompok" sub="Hasil pengelompokan model, 4 minggu terakhir." right={<ChartColumn className="size-5 text-primary" aria-hidden="true" />} />
-          <div className="px-3 pb-3 sm:px-5" aria-busy={weekly.pending}>
+          <div className="dashboard-chart-frame" aria-busy={weekly.pending}>
             {weekly.pending && weekly.data && <p role="status" className="text-sm text-muted-foreground">Memperbarui grafik...</p>}
             <DataState pending={weekly.pending && !weekly.data} error={weekly.error} onRetry={weekly.reload} empty={!weekly.pending && !weekly.data?.trends.some(row => row.total > 0) && "Belum ada hasil pengelompokan pada periode ini."}>
               <ClusterTrendChart data={weekly.data?.trends ?? []} />
@@ -175,9 +175,15 @@ export default function DashboardPage() {
           </div>
         </GlassCard>
         <section className="dashboard-panel flex flex-col justify-between gap-5 p-6">
-          <span className="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary"><BrainCircuit className="size-6" aria-hidden="true" /></span>
-          <div><h2 className="font-heading text-xl font-bold">Pahami data bersama AI</h2><p className="mt-3 text-base leading-relaxed text-muted-foreground">Tanyakan pola penggunaan, sebaran kelompok, atau langkah pendampingan berdasarkan data yang tersedia.</p></div>
-          <Link href="/ai" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-ink">Buka AI Analisis<ArrowRight className="size-4" aria-hidden="true" /></Link>
+          <span className="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary"><MessageCircleQuestion className="size-6" aria-hidden="true" /></span>
+          <div><h2 className="font-heading text-xl font-bold">Tanya Sinta</h2><p className="mt-3 text-base leading-relaxed text-muted-foreground">Bingung arti grafik, kartu metrik, badge klaster, atau fungsi tombol di halaman mana pun? Tanyakan langsung ke Sinta.</p></div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("sinta:open", { detail: { route: "/dashboard" } }))}
+            className="inline-flex min-h-11 items-center gap-2 self-start text-sm font-semibold text-ink hover:text-primary"
+          >
+            Aktifkan Sinta<ArrowRight className="size-4" aria-hidden="true" />
+          </button>
         </section>
       </div>
 

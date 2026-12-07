@@ -21,7 +21,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "SAMEORIGIN",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy":
-    "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()",
+    "camera=(), microphone=(self), geolocation=(self), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()",
   "Content-Security-Policy": [
     "default-src 'self'",
     "style-src 'self' 'unsafe-inline'",
@@ -41,6 +41,8 @@ const SECURITY_HEADERS: Record<string, string> = {
     //   github.com     — landing page contributor + creator avatars
     // Any future image source must be added to this list explicitly.
     "img-src 'self' data: blob: https://avatars.githubusercontent.com https://*.tile.openstreetmap.org",
+    // Audio Tanya Sinta: static pre-baked MP3 ('self') + fallback live TTS (blob:/data:).
+    "media-src 'self' blob: data:",
     // Round 29 audit P2 #2: removed `http://localhost:8000` from
     // connect-src. That was the dev backend URL leaking into the
     // production CSP. An XSS on a production page could exfiltrate

@@ -331,7 +331,7 @@ export async function getReport(params: {
 }) {
   const { period, start_date, end_date, cluster, signal } = params;
   const qs = new URLSearchParams({
-    period: period ?? "",
+    period: period || "daily",
     start_date,
     end_date,
     ...(cluster != null ? { cluster: cluster.toString() } : {}),
@@ -1314,137 +1314,133 @@ export async function getNotifications(signal?: AbortSignal): Promise<{ items: S
 
 // ─── AI Chat ────────────────────────────────────────────────────────────────────
 
-export interface ChatMessage {
-  role: "user" | "assistant" | "system";
-  content: string;
+// ─── Tanya Sinta (Asisten Panduan UI + Suara Pre-Baked & Fallback Live) ───────
+
+export interface SintaSegment {
+  text: string;
+  pose: number;
+  emo: string;
+  start_ms: number;
+  end_ms: number;
 }
 
-export interface ChatResponse {
-  message: string;
-  model: string;
-  usage?: {
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-  };
+export interface SintaCatalogItem {
+  id: string;
+  domain: string;
+  route: string;
+  category: string;
+  title: string;
 }
 
-export async function chatWithAI(
-  messages: ChatMessage[],
-  options?: { model?: string; signal?: AbortSignal }
-): Promise<ChatResponse> {
-  // Server punya 4-key pool (round-robin + 429 fallback) + default
-  // openai/gpt-oss-120b. Client tidak mengirim API key atau model,
-  // kecuali operator eksplisit override via options.model.
-  return apiFetch<ChatResponse>("/api/ai/chat", {
+export interface SintaAsrAvailability {
+  vosk_lib_present: boolean;
+  vosk_us_ready: boolean;
+  vosk_id_ready: boolean;
+  sherpa_id_ready?: boolean;
+  whisper_fallback_ready: boolean;
+}
+
+export type SintaAsrLang = "id" | "en-us";
+
+export interface SintaAsrResponse {
+  text: string;
+  lang: string;
+  engine: "vosk" | "sherpa-dolphin" | "groq-whisper";
+}
+
+export interface SintaCatalogResponse {
+  items: SintaCatalogItem[];
+  recommended: SintaCatalogItem[];
+  total: number;
+  live_tts_enabled: boolean;
+  training_active?: boolean;
+  asr?: SintaAsrAvailability;
+}
+
+export interface SintaAskResponse {
+  source: "bank" | "live";
+  entry_id: string | null;
+  domain: string;
+  route: string;
+  title: string;
+  category: string;
+  markdown: string;
+  spoken_text: string;
+  audio_url: string | null;
+  duration_ms: number;
+  segments: SintaSegment[];
+  visemes: Array<[number, number]>;
+  related: SintaCatalogItem[];
+}
+
+export interface SintaTtsResponse {
+  audio_base64: string;
+  content_type: string;
+  duration_ms: number;
+  visemes: Array<[number, number]>;
+  cached: boolean;
+}
+
+export async function getSintaCatalog(
+  route?: string,
+  signal?: AbortSignal
+): Promise<SintaCatalogResponse> {
+  const qs = route ? `?route=${encodeURIComponent(route)}` : "";
+  return apiFetch<SintaCatalogResponse>(`/api/sinta/catalog${qs}`, { signal });
+}
+
+export async function askSinta(
+  payload: {
+    question: string;
+    current_route?: string;
+    entry_id?: string;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<SintaAskResponse> {
+  const run = () =>
+    apiFetch<SintaAskResponse>("/api/sinta/ask", {
+      method: "POST",
+      signal: options?.signal,
+      body: JSON.stringify(payload),
+    });
+  try {
+    return await run();
+  } catch (err) {
+    const isTransientNet =
+      err instanceof Error &&
+      !(err instanceof AbortError) &&
+      !options?.signal?.aborted &&
+      err.message.startsWith("Network error:");
+    if (!isTransientNet) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    if (options?.signal?.aborted) throw new AbortError();
+    return run();
+  }
+}
+
+export async function synthesizeSintaTts(
+  payload: { text: string; emo?: string },
+  options?: { signal?: AbortSignal }
+): Promise<SintaTtsResponse> {
+  return apiFetch<SintaTtsResponse>("/api/sinta/tts", {
     method: "POST",
     signal: options?.signal,
-    body: JSON.stringify({
-      messages,
-      ...(options?.model ? { model: options.model } : {}),
-    }),
+    body: JSON.stringify(payload),
   });
 }
 
-export interface ClusterContext {
-  model: {
-    v: number | null;
-    s: string;
-    k: number;
-    pca: number;
-    sil: number | null;
-    ds: number;
-    dist: Record<string, number>;
-    lbl: Record<string, string>;
-  };
-  total: number;
-  clustered: number;
-  week: {
-    sot: number;
-    unlock: number;
-    logs: number;
-  };
-  top_high: Array<{
-    n: string;
-    m: string;
-    c: number;
-    ds: number;
-  }>;
-  top_low: Array<{
-    n: string;
-    m: string;
-    c: number;
-    ds: number;
-  }>;
-  cluster_summary: Record<string, number>;
-}
-
-export async function getClusterContext(signal?: AbortSignal): Promise<ClusterContext> {
-  return apiFetch<ClusterContext>("/api/ai/context", { signal });
-}
-
-// ─── Extended AI Context (read-only aggregate analytics) ────────────────────
-
-export interface ExtendedContext {
-  generated_at: string;
-  model_history: Array<{
-    v: number;
-    s: string;
-    k: number;
-    pca: number;
-    sil: number | null;
-    ds: number;
-    inertia: number | null;
-    trained_at: string | null;
-    is_active: boolean;
-  }>;
-  per_program: Record<string, Record<string, number>>;
-  weekly_trends: Array<{
-    week_start: string;
-    week_end: string;
-    avg_sot: number;
-    avg_unlock: number;
-    logs: number;
-  }>;
-  monthly_trend: {
-    last_30_days: { avg_sot: number; logs: number };
-    prior_30_days: { avg_sot: number; logs: number };
-    sot_delta: number | null;
-    logs_delta: number | null;
-  };
-  category_breakdown: {
-    social_minutes: number;
-    game_minutes: number;
-    other_minutes: number;
-    total_minutes: number;
-    social_pct: number;
-    game_pct: number;
-    other_pct: number;
-  };
-  unlock_distribution: {
-    buckets: Record<string, number>;
-    samples: number;
-    avg: number;
-  };
-  active_students: {
-    active_this_week: number;
-    active_last_30_days: number;
-    total_registered: number;
-    weekly_pct: number;
-    monthly_pct: number;
-  };
-  model_health: {
-    version: number;
-    status: string;
-    silhouette_score: number | null;
-    inertia: number | null;
-    dataset_size: number;
-    train_size: number;
-    test_size: number;
-    k_clusters: number;
-    pca_components: number;
-    trained_at: string | null;
-  } | null;
+export async function transcribeSintaSpeech(
+  wavBlob: Blob,
+  lang: SintaAsrLang,
+  options?: { signal?: AbortSignal }
+): Promise<SintaAsrResponse> {
+  return apiFetch<SintaAsrResponse>(`/api/sinta/asr?lang=${encodeURIComponent(lang)}`, {
+    method: "POST",
+    signal: options?.signal,
+    headers: { "Content-Type": "audio/wav" },
+    body: wavBlob,
+  });
 }
 
 // ─── Seed Data ────────────────────────────────────────────────────────────────

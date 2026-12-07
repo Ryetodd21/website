@@ -71,7 +71,7 @@ const PILLARS = [
     role: "Dosen · Dashboard web",
     title: "Siapkan bahan bimbingan",
     body: "Tinjau riwayat mahasiswa di jurusan Anda. Pilih program studi dan periode laporan untuk melihat kapan pola pemakaian berubah, lalu bahas perubahan itu bersama mahasiswa.",
-    highlights: ["Pemantauan", "Laporan", "AI Analisis"],
+    highlights: ["Pemantauan", "Laporan", "Tanya Sinta"],
   },
   {
     index: "03",
@@ -95,7 +95,7 @@ const FEATURES = [
   { kind: "stream" as const,    title: "Riwayat per kelas", desc: "Di dashboard, catatan diperbarui saat data masuk. Sinkronisasi ulang memperbarui catatan kelas yang sama; kelas lain tetap punya baris sendiri." },
   { kind: "cluster" as const,   title: "Pola penggunaan", desc: "PCA dan K-Means mengelompokkan pola yang mirip. Nomor kelompok bukan peringkat; skor distraksi dihitung terpisah." },
   { kind: "trend" as const,     title: "Laporan per periode", desc: "Bandingkan minggu kuliah, pilih program studi yang ingin ditinjau, lalu unduh laporan untuk dibahas saat bimbingan." },
-  { kind: "ai" as const,        title: "AI Analisis", desc: "Tanyakan, misalnya, pola apa yang tampak pada data minggu ini. Cocokkan jawaban AI dengan angka dalam laporan." },
+  { kind: "ai" as const,        title: "Tanya Sinta", desc: "Asisten pemandu interaktif di pojok kanan bawah dashboard staf untuk menjelaskan fungsi halaman, grafik, kartu, badge, dan tombol secara rinci." },
   { kind: "lock" as const,      title: "Akses sesuai peran", desc: "Mahasiswa melihat catatan sendiri di Android. Dosen meninjau mahasiswa di jurusannya, sedangkan admin mengelola akses akun." },
   { kind: "cloud" as const,     title: "Catatan luring", desc: "Di aplikasi, status tertunda berarti catatan masih menunggu konfirmasi server. Mahasiswa dapat memeriksa statusnya di riwayat sinkronisasi." },
   { kind: "pin" as const,       title: "Lokasi saat kuliah", desc: "Jika izin lokasi tersedia, aplikasi memeriksa perkiraan posisi ponsel terhadap area kampus. Hasil ini bukan bukti kehadiran di ruang kelas." },

@@ -10,11 +10,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Memory Website Monitor UNG
 
-Terakhir dicocokkan: 2026-11-17. Berlaku untuk `/home/terio-op/website`. Baca juga [memory proyek](../AGENTS.md), [backend](../server/AGENTS.md), dan [Android](../monitor-ung-app/AGENTS.md) saat kontrak lintas komponen berubah. Blok Next.js di atas wajib dipertahankan.
+Terakhir dicocokkan: 2026-12-03. Berlaku untuk `/home/terio-op/website`. Baca juga [memory proyek](../AGENTS.md), [backend Rust aktif](../server-rs/AGENTS.md), [backend Python rollback](../server/AGENTS.md), dan [Android](../monitor-ung-app/AGENTS.md) saat kontrak lintas komponen berubah. Blok Next.js di atas wajib dipertahankan.
 
 ## Tujuan dan stack
 
-Halaman publik plus dashboard staf untuk membaca distraksi belajar, mengelola akademik dan institusi, memantau log, melatih/membaca model, laporan, dan AI Analisis. Mahasiswa memakai Android untuk pengumpulan aktivitas.
+Halaman publik plus dashboard staf untuk membaca distraksi belajar, mengelola akademik dan institusi, memantau log, melatih/membaca model, laporan, serta panduan interaktif **Tanya Sinta** (menggantikan `/ai` AI Analisis). Mahasiswa memakai Android untuk pengumpulan aktivitas.
 
 Next.js 16.4.6 App Router, React 19.2.8, TypeScript 5, Tailwind 4, ESLint 9. UI memakai shadcn `base-nova` dengan `@base-ui/react` — **bukan** semua primitive Radix. Juga: lucide-react, Recharts 3, Leaflet 1.9, Sonner, react-markdown/remark-gfm, CVA, tw-animate-css. Gunakan dependency terpasang; jangan tambah library UI untuk pola yang sudah ada.
 
@@ -36,12 +36,11 @@ Alias `@/*` → `src/*`. Output `standalone`. Lockfile npm. `README.md` masih te
 | `/logs` | Riwayat log, filter, stream. |
 | `/models` | Konfigurasi model, training, versi, visualisasi. |
 | `/reports` | Rekap dan tren. |
-| `/ai` | Percakapan analisis via backend Groq. |
 | `/akademik` | Fakultas, jurusan, prodi, mata kuliah, jadwal, request. |
 | `/settings` | Institusi, kampus, pengguna. |
 | `/profile` | Profil sendiri. |
 
-Route dashboard di grup `(dashboard)`; nama grup bukan bagian URL. Layout bersama: `AuthGuard`, `InstitutionProvider`, `UserProfileProvider`, `AcademicFilterProvider`, `SidebarProvider`, sidebar, header, konten, shortcut help, navigasi mobile. `STAFF_PATH_PREFIXES` di `(dashboard)/layout.tsx` mencakup semua route staf kecuali `/profile`. `STAFF_ROLES` = `admin`, `dosen`. Izin per operasi tetap mengikuti backend.
+Route dashboard di grup `(dashboard)`; nama grup bukan bagian URL. Layout bersama: `AuthGuard`, `InstitutionProvider`, `UserProfileProvider`, `AcademicFilterProvider`, `SidebarProvider`, sidebar, header, konten, shortcut help, widget mengambang `SintaAssistant` (khusus `admin`/`dosen`, kanan bawah), navigasi mobile. `STAFF_PATH_PREFIXES` di `(dashboard)/layout.tsx` mencakup semua route staf kecuali `/profile` (`/ai` sudah dihapus). `STAFF_ROLES` = `admin`, `dosen`. Izin per operasi tetap mengikuti backend.
 
 ## API dan auth
 
@@ -78,7 +77,7 @@ Halaman Akademik punya filter prodi lokal per tabel Mata Kuliah dan Jadwal (`fil
 - Jangan hidupkan SSE atau `/logs/stream-auth` hanya karena dokumentasi lama menyebutnya.
 - `next.config.ts` mengekspos `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) dan rewrite `/api/:path*` → `http://api:8000/api/:path*`. Host `api` adalah DNS Docker.
 - Cookie backend Secure + SameSite=None tanpa Domain. Jangan lemahkan cookie/CORS untuk menutupi salah routing.
-- Security headers/CSP ada di `next.config.ts` dan `src/proxy.ts`; keduanya mengizinkan tile `https://*.tile.openstreetmap.org`. Jangan buka seluruh `https:` demi peta.
+- Security headers/CSP ada di `next.config.ts` dan `src/proxy.ts`; keduanya mengizinkan tile `https://*.tile.openstreetmap.org`, dan `src/proxy.ts` menambahkan `media-src 'self' blob: data:` untuk pemutaran audio Sinta. Jangan buka seluruh `https:` demi peta.
 
 ## Perilaku halaman
 
@@ -90,7 +89,7 @@ Dashboard memakai `useApiResource` untuk summary, tren, lokasi, dan model secara
 
 Laporan memakai `avg_distraction_score`, `cluster_labels`, `cluster_counts` dinamis. Rentang minggu awal Senin–Minggu WITA; perpindahan filter membatalkan request lama dan mengosongkan hasil.
 
-AI Analisis: contoh pertanyaan, panel konteks dengan retry, Markdown, salin jawaban, konfirmasi percakapan baru. Pertanyaan gagal/dibatalkan kembali ke kolom pesan; error tidak masuk riwayat. Kontrak backend maks 50 pesan dan 4.000 karakter/pesan: client mengirim instruksi + 48 pesan terakhir + pertanyaan baru. Riwayat hanya di state halaman. Tombol Hentikan memanggil `preventDefault` sebelum memulihkan draf — React memakai ulang kontrol button→submit, jadi klik batal tidak boleh mengirim ulang.
+Tanya Sinta (`src/components/sinta/sinta-assistant.tsx` + `src/lib/sinta-frames.ts` + `src/lib/sinta-audio.ts`, menggantikan halaman `/ai` AI Analisis): widget mengambang di pojok kanan bawah khusus `admin`/`dosen`, sadar halaman aktif (`usePathname`), memiliki animasi idle berbeda antara sebelum diaktifkan (standby) vs sesudah diaktifkan (sapaan/idle/mendengarkan/berpikir/berbicara), sinkronisasi 60 frame WebP (`public/sinta/frames/`, 512×640) dengan pose konteks + lip-sync alignment audio ElevenLabs Sinta (`public/sinta/audio/*.mp3` + fallback `POST /api/sinta/tts` yang otomatis berhenti dicoba pada sesi bila `live_tts_enabled=false` atau `503`), serta input suara mikrofon WAV PCM16 16kHz (`POST /api/sinta/asr?lang=id|en-us`: ID memakai Sherpa-ONNX Dolphin CTC lokal, US memakai Vosk lokal, fallback Groq Whisper) dengan pilihan bahasa Indonesia & USA dan pratinjau auto-kirim (1,8 dtk, dapat diedit/dibatalkan). `askSinta` di `src/lib/api.ts` melakukan 1× retry otomatis (350 ms) pada `NetworkError` sementara dan merapikan pesan galat jaringan ke Bahasa Indonesia. Saat pelatihan model ML aktif (`training_active`), mikrofon dijeda sementara sementara tanya-jawab teks dan suara bank bawaan tetap aktif. `Permissions-Policy` membuka `microphone=(self)`. Patuh `prefers-reduced-motion`, memiliki toggle suara/bisu, putar ulang, salin, batal (`AbortController` + `preventDefault`), dan `Esc` menutup widget.
 
 Halaman Mahasiswa: `useApiResource`, pencarian debounced, pagination, pembatalan respons lama, error/retry. Kartu/filter kelompok dari `cluster_distribution`, label dari `/api/models/history`. Distribusi adalah data pelatihan, bukan jumlah mahasiswa unik.
 
@@ -149,7 +148,7 @@ Build memakai font Google sehingga bergantung jaringan. Tidak ada script `test` 
 
 Pemeriksaan terfokus:
 - `node scripts/regression-check.cjs` — refresh, logout/cache, lifecycle WebSocket, ekspor CSV, batas minggu WITA.
-- `node scripts/dashboard-ui-check.cjs` — regresi `/logs` (identitas REST/WS, jadwal berbeda, ganti scope, respons kosong/terlambat, penghitung dan ekspor), animasi metrik, pembatalan data, loading/retry, label klaster dinamis, alur AI. Node dengan hook/API tiruan, bukan pengganti browser.
+- `node scripts/dashboard-ui-check.cjs` — regresi `/logs` (identitas REST/WS, jadwal berbeda, ganti scope, respons kosong/terlambat, penghitung dan ekspor), animasi metrik, pembatalan data, loading/retry, label klaster dinamis, widget Tanya Sinta. Node dengan hook/API tiruan, bukan pengganti browser.
 - `scripts/workspace-browser-check.cjs` — Playwright/Chromium dari direktori alat sementara (tidak masuk `package.json`). Mengintersep semua API/WS dengan data sintetis dan menolak host non-loopback. Butuh server frontend lokal:
 
 ```bash
@@ -183,6 +182,8 @@ docker compose --env-file .env.production -f docker-compose.yml -f compose.vps.y
 ```
 
 Saat mengubah aset di `public/`, verifikasi ukuran **di dalam container** (`docker exec monitorung-web ls -l public/<file>`), bukan hanya di host — pernah terjadi rsync mendarat di direktori salah sehingga image dibangun dari aset lama.
+
+Status 2026-12-03 (deploy Tanya Sinta + ASR): `monitorung-web:latest` `2d5971348321` (`384 MB`) aktif di VPS (`healthy`, `RestartCount=0`), dipasangkan dengan `monitorung-api:rust` `9604694a29d8`. Origin & publik: `/`, `/login`, `/sinta/frames/sinta_0001.webp`, `/sinta/audio/sinta_intro.mp3`, `/api/status` 200; `/ai` & `/api/ai/chat` 404; `/api/sinta/catalog` tanpa sesi 401; CSP `media-src 'self' blob: data:` dan `Permissions-Policy: microphone=(self)` aktif. Rollback: `monitorung-web:rollback` `416e67d88ac6`. **Belum diuji/deploy ulang:** suntingan lokal pasca-deploy pada `src/lib/api.ts` (retry 1× `askSinta` untuk `NetworkError`) dan `src/components/sinta/sinta-assistant.tsx` (berhenti mencoba live TTS saat kuota habis/training).
 
 Status 2026-11-28 (build 2026-11-26): `monitorung-web:latest` `4e7cf2a14ca4` aktif di VPS (`healthy`, `RestartCount=0`), cocok dengan source lokal terakhir (`2026-11-26 20:37 WITA`, `public/` identik, bundle memuat `https://monitorterop.my.id`). Origin & publik: `/`, `/login`, `/privacy`, `/kontributor`, `/register` 200; `/changelog` 404; `/dashboard/changelog` 307. Rollback: `monitorung-web:rollback` `68e11c588f72` (rilis 2026-11-20). Pasangan API: `monitorung-api:latest` `da28d53fd6f1`.
 

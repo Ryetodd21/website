@@ -25,7 +25,7 @@ export function GlassCard({
 }) {
   return (
     <div
-      className={`editorial-panel overflow-hidden lift-1 gradient-panel-fill ${interactive ? "cursor-pointer transition-shadow" : ""} ${className}`}
+      className={`editorial-panel overflow-hidden lift-1 ${interactive ? "cursor-pointer transition-shadow" : ""} ${className}`}
       style={{ ...style, animationDelay: `${delay}ms` }}
     >
       {children}

@@ -19,7 +19,7 @@ const fixtures = {
  '/api/reports':{avg_distraction_score:0.4,total_students:128,cluster_counts:{'Pola mandiri':90,'Perlu ditinjau':30,'Kelompok khusus':8},cluster_labels:{0:'Pola mandiri',1:'Perlu ditinjau',2:'Kelompok khusus'},avg_screen_time:84,avg_unlock_count:8,avg_social_media_time:12,avg_game_time:5,data:[]},
  '/api/logs/geofence-summary':{days:7,inside:80,outside:20,unknown:12,inside_rate:0.8},
  '/api/models/history':[model], '/api/models/results/latest':[], '/api/models/results/points':[],
- '/api/ai/context':{model:{v:2,k:4,pca:2,sil:0.5,ds:128,dist:{},lbl:{}},total:128,clustered:112,week:{sot:84,unlock:8,logs:650},top_high:[],top_low:[],cluster_summary:{}},
+ '/api/sinta/catalog':{items:[{id:'dashboard_overview',domain:'dashboard',route:'/dashboard',category:'page',title:'Halaman Ringkasan (/dashboard)'}],recommended:[{id:'dashboard_overview',domain:'dashboard',route:'/dashboard',category:'page',title:'Halaman Ringkasan (/dashboard)'}],total:1,live_tts_enabled:false},
  '/api/students':{items:[],total:0,page:1,page_size:20,cluster_distribution:model.cluster_distribution,active_model_version:2},
  '/api/logs/history':[], '/api/users':[user],
  '/api/auth/devices':[{id:'synthetic-device',device_id:'browser-test',device_name:'Browser Uji',user_agent:'Synthetic browser',first_seen:'2026-11-13T08:00:00+08:00',last_seen:new Date().toISOString(),is_current:true}],
@@ -32,10 +32,10 @@ async function setup(page, state={}) {
   const path = new URL(route.request().url()).pathname;
   if(state.wait===path) await new Promise(r=>setTimeout(r,500));
   if(state.fail===path) return route.fulfill({status:503,json:{detail:'Gangguan uji. Coba kembali.'}});
-  if(path==='/api/ai/chat') {
+  if(path==='/api/sinta/ask') {
    state.calls=(state.calls||0)+1;
    if(state.delay) await new Promise(r=>setTimeout(r,state.delay));
-   return route.fulfill({json:{message:'## Hasil analisis\n\nData **sintetis** untuk pengujian.\n\n| Kelompok | Jumlah |\n| --- | --- |\n| Pola mandiri | 90 |\n\nTinjau kelengkapan data sebelum pendampingan.',model:'model-uji',usage:{total_tokens:100}}});
+   return route.fulfill({json:{source:'bank',entry_id:'dashboard_overview',domain:'dashboard',route:'/dashboard',title:'Halaman Ringkasan',category:'page',markdown:'Data **sintetis** panduan Sinta untuk pengujian.',spoken_text:'Data sintetis panduan Sinta untuk pengujian.',audio_url:null,duration_ms:2500,segments:[{text:'Data sintetis panduan Sinta.',pose:37,emo:'warm',start_ms:0,end_ms:2500}],visemes:[[0,2],[1200,1]],related:[]}});
   }
   await route.fulfill({json:state.overrides?.[path] ?? fixtures[path] ?? []});
  });
@@ -58,7 +58,7 @@ async function main() {
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   const state={};await setup(page,state);
-   const routes=['dashboard','ai','monitoring','students','logs','reports','models','akademik','settings','profile','','login','register','privacy','kontributor'];
+   const routes=['dashboard','monitoring','students','logs','reports','models','akademik','settings','profile','','login','register','privacy','kontributor'];
   for(const route of routes) {
    await page.goto(`${base}/${route}`);
    await page.getByRole('main').waitFor();
@@ -182,61 +182,45 @@ async function main() {
   assert.equal(await page.locator('[data-slot="sidebar-container"]').evaluate(el=>el.getBoundingClientRect().top),0);
   await page.getByRole('button',{name:'Ciutkan navigasi'}).click();
   await page.keyboard.press('Tab');
-  await page.getByRole('link',{name:'AI Analisis',exact:true}).first().focus();
-  await page.locator('[data-slot="tooltip-content"]').filter({hasText:'AI Analisis'}).waitFor();
+  await page.getByRole('link',{name:'Akademik',exact:true}).first().focus();
+  await page.locator('[data-slot="tooltip-content"]').filter({hasText:'Akademik'}).waitFor();
   await page.getByRole('button',{name:'Perluas navigasi'}).click();
   const search=page.getByRole('button',{name:'Cari halaman atau mahasiswa'});
   await search.focus();await page.keyboard.press('Control+k');
   await page.getByRole('dialog').waitFor();
-  await page.getByLabel('Cari halaman, nama, atau NIM').fill('AI');
+  await page.getByLabel('Cari halaman, nama, atau NIM').fill('Laporan');
   await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
-  await page.waitForURL('**/ai');
-  await page.getByRole('heading',{name:'AI Analisis',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Pahami kelompok',exact:false}).click();
-  const question=page.getByLabel('Pertanyaan Anda');
-  assert((await question.inputValue()).startsWith('Jelaskan'));
+  await page.waitForURL('**/reports');
+  await page.goto(`${base}/dashboard`);
+  await page.getByRole('button',{name:'Aktifkan Tanya Sinta, asisten panduan website Monitor UNG'}).click();
+  const question=page.getByLabel('Tanyakan kegunaan fitur website ke Sinta');
+  await question.fill('Apa fungsi halaman ringkasan?');
   state.delay=400;
-  await page.getByRole('button',{name:'Kirim',exact:true}).click();
+  await page.getByRole('button',{name:'Kirim pertanyaan ke Sinta'}).click();
   await question.focus();
   await page.keyboard.press('Enter');
   await page.getByRole('button',{name:'Salin jawaban 1'}).waitFor();
-  assert.equal(state.calls,1,'Prevent duplicate AI requests');
+  assert.equal(state.calls,1,'Prevent duplicate Sinta requests');
   await page.getByRole('button',{name:'Salin jawaban 1'}).click();
   assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/Data \*\*sintetis\*\*/);
-  await question.fill('Pertanyaan gagal');state.fail='/api/ai/chat';
-  await page.getByRole('button',{name:'Kirim',exact:true}).click();
+  await question.fill('Pertanyaan gagal');state.fail='/api/sinta/ask';
+  await page.getByRole('button',{name:'Kirim pertanyaan ke Sinta'}).click();
   await page.getByRole('alert').filter({hasText:'Gangguan uji'}).waitFor();
   assert.equal(await question.inputValue(),'Pertanyaan gagal');
-  state.fail=null;await page.getByRole('button',{name:'Kirim kembali'}).click();
+  state.fail=null;await page.getByRole('button',{name:'Kirim pertanyaan ke Sinta'}).click();
   await page.getByRole('button',{name:'Salin jawaban 2'}).waitFor();
   state.delay=1200;await question.fill('Batalkan pertanyaan');
-  await page.getByRole('button',{name:'Kirim',exact:true}).click();
+  await page.getByRole('button',{name:'Kirim pertanyaan ke Sinta'}).click();
   const callsBeforeStop=state.calls;
-  await page.getByRole('button',{name:'Hentikan'}).click();
+  await page.getByRole('button',{name:'Hentikan permintaan'}).click();
   await page.waitForTimeout(1300);
   assert.equal(await question.inputValue(),'Batalkan pertanyaan');
   assert.equal(state.calls,callsBeforeStop,'Stop must not resubmit the restored question');
-  await page.getByRole('button',{name:'Percakapan baru',exact:true}).click();
-  await page.getByRole('dialog').waitFor();
-  await page.waitForFunction(()=>!!document.activeElement.closest('[role="dialog"]'));
-  for(let i=0;i<6;i++) {
-   await page.keyboard.press('Tab');
-   await page.waitForFunction(()=>!!document.activeElement.closest('[role="dialog"]'));
-  }
-  await page.keyboard.press('Escape');
-  await page.getByRole('dialog').waitFor({state:'hidden'});
-  await page.waitForTimeout(100);
-  assert(await page.getByRole('button',{name:'Percakapan baru',exact:true}).evaluate(el=>el===document.activeElement),'Restore focus');
-  await page.getByRole('button',{name:'Percakapan baru',exact:true}).click();
-  await page.getByRole('button',{name:'Mulai baru',exact:true}).click();
-  assert.equal(await question.inputValue(),'');
+  await page.getByRole('button',{name:'Bersihkan percakapan Sinta'}).click();
   assert.equal(await page.getByRole('button',{name:/Salin jawaban/}).count(),0);
-  console.log('PASS AI: suggestions, double send, copy, error/retry, cancel, reset, keyboard focus');
-
-  state.fail='/api/ai/context';await page.reload();
-  await page.getByRole('alert').filter({hasText:'Gangguan uji'}).waitFor();
-  state.fail=null;await page.getByRole('button',{name:'Coba lagi',exact:true}).click();
-  await page.getByRole('button',{name:'Perbarui konteks',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Aktifkan Tanya Sinta, asisten panduan website Monitor UNG'}).waitFor();
+  console.log('PASS Tanya Sinta: floating widget, double send, copy, error/retry, cancel, clear, Escape close');
 
   state.wait='/api/reports/summary';
   await page.goto(`${base}/dashboard`);
@@ -279,14 +263,14 @@ async function main() {
   await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Buka navigasi',exact:true}).click();
   await page.getByRole('dialog').waitFor();
-  await page.getByRole('dialog').getByRole('link',{name:'AI Analisis',exact:true}).click();
-  await page.waitForURL('**/ai');
+  await page.getByRole('dialog').getByRole('link',{name:'Ringkasan',exact:true}).click();
+  await page.waitForURL('**/dashboard');
   await page.getByRole('dialog').waitFor({state:'hidden'});
-  await fits(page,'AI mobile after menu');
+  await fits(page,'Dashboard mobile after menu');
   await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
   await page.evaluate(()=>localStorage.setItem('monitor-ung-theme','system'));
   await page.reload();
-  await page.getByLabel('Pertanyaan Anda').waitFor();
+  await page.getByRole('button',{name:'Aktifkan Tanya Sinta, asisten panduan website Monitor UNG'}).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
   await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
@@ -296,7 +280,7 @@ async function main() {
   await page.setViewportSize({width:720,height:500});
   const cdp=await context.newCDPSession(page);
   await cdp.send('Emulation.setDeviceMetricsOverride',{width:720,height:500,deviceScaleFactor:2,mobile:false});
-  await fits(page,'AI effective viewport at 200% zoom');
+  await fits(page,'Dashboard effective viewport at 200% zoom');
   const zoomCapture=await cdp.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
   fs.writeFileSync(`${out}/ai-zoom-200.png`,Buffer.from(zoomCapture.data,'base64'));
   assert.deepEqual(errors,[]);

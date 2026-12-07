@@ -77,7 +77,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className={`${inter.variable} ${fraunces.variable} ${jetbrainsMono.variable} ${montserrat.variable} min-h-full antialiased max-w-full overflow-x-hidden`}>
         {children}
-        <Toaster position="bottom-right" richColors />
+        {/* Posisi top-center agar toast tidak menutupi widget Tanya Sinta di kanan bawah maupun kontrol header kanan atas */}
+        <Toaster position="top-center" richColors />
       </body>
     </html>
   );

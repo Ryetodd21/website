@@ -1915,9 +1915,9 @@
   border-color: oklch(0.32 0.08 25 / 0.5);
 }
 
-/* Staff workspace: retain paper/ink identity, give data and controls more room. */
+/* Dashboard: preserve paper/ink and red accent with calmer, clearer hierarchy. */
 .dashboard-shell {
-  background: radial-gradient(ellipse at 95% 0%, color-mix(in oklch, var(--primary) 5%, transparent), transparent 48%), var(--paper);
+  background: var(--paper);
   color: var(--ink);
 }
 .dark .dashboard-shell { --muted-foreground: oklch(0.73 0.01 250); }
@@ -1929,7 +1929,15 @@
   background: var(--card);
   box-shadow: 0 2px 8px color-mix(in oklch, var(--ink) 3%, transparent);
 }
-.dashboard-metric { border-top: 3px solid color-mix(in oklch, var(--primary) 40%, var(--hairline)); }
+.dashboard-metric {
+  border-top: 1px solid var(--hairline);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+.dashboard-metric:hover {
+  border-color: color-mix(in oklch, var(--primary) 28%, var(--hairline));
+  box-shadow: 0 8px 24px color-mix(in oklch, var(--ink) 8%, transparent);
+  transform: translateY(-2px);
+}
 .dashboard-shell .grid:has(> .dashboard-metric) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 1rem;
@@ -1937,8 +1945,27 @@
 }
 .dashboard-shell main > div > section:has(> .grid > .dashboard-metric) { border-top: 0; }
 .dashboard-panel.dashboard-follow-up {
-  border-left: 4px solid var(--primary);
-  background: linear-gradient(115deg, color-mix(in oklch, var(--primary) 5%, var(--card)), var(--card));
+  border-left: 3px solid var(--primary);
+  background: var(--card);
+}
+.dashboard-shell .dashboard-section-label {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.dashboard-shell .dashboard-chart-frame { min-width: 0; padding: 0.5rem 1rem 1rem; }
+@media (max-width: 639px) {
+  .dashboard-shell .grid:has(> .dashboard-metric) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  .dashboard-shell .dashboard-metric { min-height: 9rem; padding: 1rem; }
+  .dashboard-shell .dashboard-metric > div:nth-child(2) { align-items: flex-start; }
+  .dashboard-shell .dashboard-metric > div:nth-child(2) > span { width: 2rem; height: 2rem; border-radius: 0.5rem; }
+  .dashboard-shell .dashboard-metric > div:nth-child(2) > p { font-size: 1.25rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-shell .dashboard-metric { transition: none; }
+  .dashboard-shell .dashboard-metric:hover { transform: none; }
 }
 .dashboard-shell main .eyebrow,
 .dashboard-shell main .eyebrow-sm {
@@ -2000,6 +2027,25 @@
 .ai-prose th { background: var(--muted); font-weight: 600; }
 .ai-prose :is(th, td) { border-bottom: 1px solid var(--hairline); padding: 0.75rem; text-align: left; vertical-align: top; }
 .ai-prose > :first-child { margin-top: 0; }
+
+/* Tanya Sinta floating character motion — otomatis nonaktif pada prefers-reduced-motion di bawah */
+@keyframes sinta-standby-float {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(-0.8deg); }
+}
+@keyframes sinta-active-breathe {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.012); }
+}
+@keyframes sinta-speak-bob {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  35% { transform: translateY(-2px) scale(1.016); }
+  70% { transform: translateY(0.5px) scale(1.006); }
+}
+.sinta-standby-motion { animation: sinta-standby-float 3.8s ease-in-out infinite; }
+.sinta-active-idle-motion { animation: sinta-active-breathe 3.2s ease-in-out infinite; }
+.sinta-speaking-motion { animation: sinta-speak-bob 0.9s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .dashboard-shell *, .dashboard-shell *::before, .dashboard-shell *::after {
@@ -2007,6 +2053,27 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Lightweight decorative cloud under the transparent half-body character. */
+.sinta-cloud {
+  border-radius: 9999px;
+  background: color-mix(in oklch, var(--paper) 90%, transparent);
+  filter: drop-shadow(0 3px 4px color-mix(in oklch, var(--ink) 12%, transparent));
+}
+.sinta-cloud::before,
+.sinta-cloud::after {
+  position: absolute;
+  bottom: 0.25rem;
+  border-radius: 9999px;
+  background: inherit;
+  content: "";
+}
+.sinta-cloud::before { left: 18%; width: 42%; height: 0.95rem; }
+.sinta-cloud::after { right: 16%; width: 36%; height: 0.7rem; }
+@media (prefers-reduced-motion: reduce) {
+  .sinta-standby-motion, .sinta-active-idle-motion, .sinta-speaking-motion { animation: none !important; }
+  .sinta-cloud { filter: none; }
 }
 
 /* Brand links remain distinct from black body text and filled actions. */

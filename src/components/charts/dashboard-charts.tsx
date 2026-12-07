@@ -59,6 +59,11 @@ export function ScreenTimeChart({ data }: { data: Array<{ label: string; value: 
 
 export function ClusterTrendChart({ data }: { data: Array<{ label: string; cluster_counts: Record<string, number>; total?: number }> }) {
   const labels = Array.from(new Set(data.flatMap(row => Object.keys(row.cluster_counts)))).sort((a, b) => a.localeCompare(b, "id"));
+  const colorByLabel = new Map(labels.map(label => {
+    const id = Number(label);
+    const labelIndex = Number.isInteger(id) && id >= 0 ? id : labels.indexOf(label);
+    return [label, clusterPalette[labelIndex % clusterPalette.length]] as const;
+  }));
   return (
     <>
       <ResponsiveContainer width="100%" height={280}>
@@ -68,21 +73,13 @@ export function ClusterTrendChart({ data }: { data: Array<{ label: string; clust
           <YAxis tick={{ fontSize: 12, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} allowDecimals={false} width={42} />
           <Tooltip content={clusterTrendTooltip} cursor={{ fill: "var(--muted)" }} />
           <Legend iconType="circle" iconSize={10} formatter={label => <span className="text-muted-foreground">{label}</span>} wrapperStyle={{ fontSize: 13, paddingTop: 12 }} />
-          {labels.map((label, index) => <Bar key={label} dataKey={row => row.cluster_counts[label] ?? 0} name={label} fill={`var(--chart-${index % 5 + 1})`} radius={[4, 4, 0, 0]} isAnimationActive={false} />)}
+          {labels.map(label => <Bar key={label} dataKey={row => row.cluster_counts[label] ?? 0} name={label} fill={colorByLabel.get(label)} radius={[3, 3, 0, 0]} isAnimationActive={false} />)}
         </BarChart>
       </ResponsiveContainer>
       <details className="mt-3 border-t border-hairline text-sm"><summary className="min-h-11 cursor-pointer py-3 font-medium text-ink">Lihat data kelompok</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="sr-only">Jumlah hasil pengelompokan menurut kelompok model</caption><thead><tr><th scope="col" className="py-2 pr-4">Periode</th>{labels.map(label => <th key={label} scope="col" className="px-3 py-2">{label}</th>)}</tr></thead><tbody>{data.map((row, index) => <tr key={index} className="border-t border-hairline"><th scope="row" className="py-2 pr-4 font-normal">{row.label}</th>{labels.map(label => <td key={label} className="px-3 py-2">{(row.cluster_counts[label] ?? 0).toLocaleString("id-ID")}</td>)}</tr>)}</tbody></table></div></details>
     </>
   );
 }
-
-const CLUSTER_PALETTE = [
-  "oklch(0.577 0.245 27.325)",
-  "oklch(0.55 0.14 175)",
-  "oklch(0.72 0.16 80)",
-  "oklch(0.55 0.22 340)",
-  "oklch(0.58 0.14 220)",
-];
 
 export interface ClusterPoint {
   id?: string;
@@ -105,7 +102,7 @@ export function ClusterScatterPlot({
   const datasets = clusters.map((c) => ({
     cluster: c,
     label: clusterLabels[String(c)] ?? `Klaster ${c}`,
-    color: CLUSTER_PALETTE[c % CLUSTER_PALETTE.length],
+    color: clusterPalette[c % clusterPalette.length],
     data: points
       .filter((p) => p.cluster_label === c)
       .map((p) => ({ x: p.pca_x, y: p.pca_y, name: p.full_name, nim: p.nim })),
@@ -114,24 +111,24 @@ export function ClusterScatterPlot({
   return (
     <ResponsiveContainer width="100%" height={280}>
       <ScatterChart margin={{ top: 12, right: 16, left: -8, bottom: 12 }}>
-        <CartesianGrid stroke="oklch(0.91 0.004 80)" />
+        <CartesianGrid stroke={palette.hairline} />
         <XAxis
           type="number"
           dataKey="x"
           name="PC1"
-          tick={{ fontSize: 10, fill: "oklch(0.48 0.012 260)" }}
+          tick={{ fontSize: 10, fill: palette.muted }}
           tickLine={false}
-          axisLine={{ stroke: "oklch(0.91 0.004 80)" }}
-          label={{ value: "PC1", position: "insideBottomRight", offset: -5, fontSize: 10, fill: "oklch(0.48 0.012 260)" }}
+          axisLine={{ stroke: palette.hairline }}
+          label={{ value: "PC1", position: "insideBottomRight", offset: -5, fontSize: 10, fill: palette.muted }}
         />
         <YAxis
           type="number"
           dataKey="y"
           name="PC2"
-          tick={{ fontSize: 10, fill: "oklch(0.48 0.012 260)" }}
+          tick={{ fontSize: 10, fill: palette.muted }}
           tickLine={false}
-          axisLine={{ stroke: "oklch(0.91 0.004 80)" }}
-          label={{ value: "PC2", angle: -90, position: "insideLeft", fontSize: 10, fill: "oklch(0.48 0.012 260)" }}
+          axisLine={{ stroke: palette.hairline }}
+          label={{ value: "PC2", angle: -90, position: "insideLeft", fontSize: 10, fill: palette.muted }}
         />
         <Tooltip
           content={(props) => {
@@ -181,8 +178,8 @@ export function ReportsClusterBarChart({
     <ResponsiveContainer width="100%" height={260}>
       <BarChart data={data} margin={{ top: 10, right: 12, left: -8, bottom: 0 }} barGap={2} barCategoryGap="18%">
         <CartesianGrid stroke="oklch(0.91 0.004 80)" vertical={false} />
-        <XAxis dataKey="label" tick={{ fontSize: 11, fill: "oklch(0.48 0.012 260)" }} tickLine={false} axisLine={{ stroke: "oklch(0.91 0.004 80)" }} />
-        <YAxis tick={{ fontSize: 11, fill: "oklch(0.48 0.012 260)" }} tickLine={false} axisLine={false} allowDecimals={false} />
+        <XAxis dataKey="label" tick={{ fontSize: 11, fill: palette.muted }} tickLine={false} axisLine={{ stroke: palette.hairline }} />
+        <YAxis tick={{ fontSize: 11, fill: palette.muted }} tickLine={false} axisLine={false} allowDecimals={false} />
         <Tooltip content={customTooltip} cursor={{ fill: "oklch(0.18 0.01 260 / 0.04)" }} />
         <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
         {labels.map((label, index) => (
@@ -211,8 +208,8 @@ export function ReportsScreenAreaChart({
           </linearGradient>
         </defs>
         <CartesianGrid stroke="oklch(0.91 0.004 80)" vertical={false} />
-        <XAxis dataKey="label" tick={{ fontSize: 11, fill: "oklch(0.48 0.012 260)" }} tickLine={false} axisLine={{ stroke: "oklch(0.91 0.004 80)" }} />
-        <YAxis tick={{ fontSize: 11, fill: "oklch(0.48 0.012 260)" }} tickLine={false} axisLine={false} />
+        <XAxis dataKey="label" tick={{ fontSize: 11, fill: palette.muted }} tickLine={false} axisLine={{ stroke: palette.hairline }} />
+        <YAxis tick={{ fontSize: 11, fill: palette.muted }} tickLine={false} axisLine={false} />
         <Tooltip content={customTooltip} cursor={{ stroke: "oklch(0.577 0.245 27.325 / 0.4)", strokeWidth: 1 }} />
         <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
         <Area type="monotone" dataKey="avgScreenTime" name="Avg Screen (min)" stroke="oklch(0.577 0.245 27.325)" strokeWidth={2} fill="url(#screenGrad)" dot={{ r: 3, fill: "oklch(0.577 0.245 27.325)", strokeWidth: 0 }} activeDot={{ r: 5 }} />

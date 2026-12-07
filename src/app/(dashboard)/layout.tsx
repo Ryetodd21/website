@@ -10,6 +10,7 @@ import { InstitutionProvider } from "@/lib/institution";
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { RoleGate, STAFF_ROLES } from "@/components/auth/role-gate";
 import { ShortcutsHelp } from "@/components/ui/shortcuts-help";
+import { SintaAssistant } from "@/components/sinta/sinta-assistant";
 
 // Routes inside (dashboard) that require admin/dosen role.
 // /settings is included — the page exposes admin-only operations
@@ -20,7 +21,6 @@ const STAFF_PATH_PREFIXES = [
   "/monitoring",
   "/students",
   "/logs",
-  "/ai",
   "/models",
   "/reports",
   "/akademik",
@@ -57,6 +57,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <main id="main-content" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-[1600px] flex-1 px-4 pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 md:pb-8">{content}</main>
               </div>
               <ShortcutsHelp />
+              <SintaAssistant />
               <MobileBottomNav />
             </SidebarProvider>
           </AcademicFilterProvider>

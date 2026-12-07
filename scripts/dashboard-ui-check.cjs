@@ -246,56 +246,93 @@ async function main() {
   assert.match(text(chart), /Lihat data kelompok/);
   assert.equal(nodes(chart, node => node.type === 'table').length, 1);
 
-  const aiHooks = hooks();
-  const calls = [];
-  let reply = deferred();
-  const AI = load('src/app/(dashboard)/ai/page.tsx', {
-    react: aiHooks.api,
-    '@/hooks/use-api-resource': { useApiResource: () => ({ data: null, pending: false, error: 'context unavailable', reload() {} }) },
-    '@/lib/api': { getClusterContext() {}, chatWithAI(messages, options) { calls.push({ messages, options }); return reply.promise; } },
-  }).default;
-  const ai = () => aiHooks.render(AI);
-  const draft = value => find(ai(), node => node.props?.id === 'ai-question').props.onChange({ target: { value } });
-  const send = () => find(ai(), node => node.type === 'form').props.onSubmit({ preventDefault() {} });
-  draft('Tolong analisis data sintetis.'); send(); send();
-  assert.equal(calls.length, 1, 'Double submit must not duplicate request');
-  assert.match(text(ai()), /Sedang menyusun analisis/);
-  reply.reject(new Error('synthetic outage')); await flush();
-  assert.equal(find(ai(), node => node.props?.id === 'ai-question').props.value, 'Tolong analisis data sintetis.');
-  assert.match(text(ai()), /synthetic outage/);
-  reply = deferred(); send();
-  assert.equal(calls[1].messages.length, 2, 'Retry excludes failed/error turns');
-  reply.resolve({ message: 'Jawaban sintetis', model: 'test-model' }); await flush();
-  assert.match(text(ai()), /Jawaban sintetis/);
-  draft('Pertanyaan kedua'); reply = deferred(); send();
-  assert.equal(calls[2].messages.length, 4, 'Successful conversation retained');
+  // Tanya Sinta: frame resolver (gesture intro/outro + viseme lip-sync + reduced-motion) & widget guard/flow
+  const sintaFrames = load('src/lib/sinta-frames.ts', {});
+  assert.equal(sintaFrames.sintaFrameSrc(1), '/sinta/frames/sinta_0001.webp');
+  assert.equal(sintaFrames.sintaFrameSrc(99), '/sinta/frames/sinta_0060.webp');
+  const segs = [
+    { text: 'Segmen satu', pose: 46, emo: 'happy', start_ms: 0, end_ms: 4000 },
+    { text: 'Segmen dua', pose: 39, emo: 'confident', start_ms: 4000, end_ms: 8000 },
+  ];
+  const vis = [[0, 2], [1500, 3], [2200, 6], [5500, 7]];
+  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 200, segments: segs, visemes: vis, reducedMotion: false }).frame, 46, 'Intro beat shows contextual gesture');
+  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: false }).frame, 6, 'Mid-segment follows ElevenLabs viseme alignment');
+  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: true }).frame, 46, 'Reduced motion holds contextual pose without fast lip swap');
+  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 4200, segments: segs, visemes: vis, reducedMotion: false }).frame, 39, 'Second segment switches gesture pose');
+
+  // Uji encoder WAV PCM16 16kHz (kompatibel Vosk & Whisper)
+  const sintaAudio = load('src/lib/sinta-audio.ts', {});
+  const ds = sintaAudio.downsampleLinear(new Float32Array(480), 48000, 16000);
+  assert.equal(ds.length, 160, '48kHz -> 16kHz downsamples 3:1');
+  const wavBuf = sintaAudio.encodeWavPcm16Buffer([new Float32Array(1600)], 16000, 16000);
+  assert.equal(wavBuf.byteLength, 44 + 3200, 'WAV header 44B + 1600*2B PCM16');
+  const wavHdr = Buffer.from(wavBuf, 0, 12).toString('ascii');
+  assert.equal(wavHdr.slice(0, 4), 'RIFF');
+  assert.equal(wavHdr.slice(8, 12), 'WAVE');
+
+  const sintaHooks = hooks();
+  const sintaCalls = [];
+  let sintaReply = deferred();
+  let currentRole = 'mahasiswa';
+  const SintaAssistant = load('src/components/sinta/sinta-assistant.tsx', {
+    react: sintaHooks.api,
+    'next/image': { default: props => ({ type: 'img', props }) },
+    'next/navigation': { usePathname: () => '/dashboard' },
+    '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+    '@/lib/user-profile': { useUserProfile: () => ({ profile: { role: currentRole } }) },
+    '@/components/auth/role-gate': { STAFF_ROLES: ['admin', 'dosen'] },
+    '@/lib/sinta-frames': sintaFrames,
+    '@/lib/sinta-audio': { startSintaMicRecorder() { return Promise.reject(new Error('no mic in node')); } },
+    '@/lib/api': {
+      getSintaCatalog() { return Promise.resolve({ items: [], recommended: [], total: 0, live_tts_enabled: false }); },
+      askSinta(payload, options) { sintaCalls.push({ payload, options }); return sintaReply.promise; },
+      synthesizeSintaTts() { return Promise.reject(new Error('offline')); },
+      transcribeSintaSpeech() { return Promise.resolve({ text: 'test speech', lang: 'en-us', engine: 'vosk' }); },
+    },
+  }).SintaAssistant;
+  assert.equal(sintaHooks.render(SintaAssistant), null, 'Mahasiswa must not see Tanya Sinta widget');
+  currentRole = 'dosen';
+  const renderSinta = () => sintaHooks.render(SintaAssistant);
+  const launcher = find(renderSinta(), node => node.type === 'button' && String(node.props?.['aria-label'] || '').includes('Aktifkan Tanya Sinta'));
+  assert.ok(launcher, 'Dosen sees floating Tanya Sinta launcher');
+  launcher.props.onClick();
+  const draft = value => find(renderSinta(), node => node.props?.id === 'sinta-question').props.onChange({ target: { value } });
+  const send = () => find(renderSinta(), node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  draft('Tombol unduh ringkasan itu apa?'); send(); send();
+  assert.equal(sintaCalls.length, 1, 'Double submit must not duplicate Sinta request');
+  assert.equal(sintaCalls[0].payload.current_route, '/dashboard');
+  sintaReply.reject(new Error('synthetic outage')); await flush();
+  assert.equal(find(renderSinta(), node => node.props?.id === 'sinta-question').props.value, 'Tombol unduh ringkasan itu apa?');
+  assert.match(text(renderSinta()), /synthetic outage/);
+  sintaReply = deferred(); send();
+  sintaReply.resolve({
+    source: 'bank',
+    entry_id: 'dashboard_btn_download',
+    domain: 'dashboard',
+    route: '/dashboard',
+    title: 'Tombol Unduh Ringkasan',
+    category: 'button',
+    markdown: 'Jawaban **terverifikasi** Sinta',
+    spoken_text: 'Jawaban terverifikasi Sinta',
+    audio_url: '/sinta/audio/dashboard_btn_download.mp3',
+    duration_ms: 4000,
+    segments: segs,
+    visemes: vis,
+    related: [],
+  });
+  await flush();
+  assert.match(text(renderSinta()), /Panduan terverifikasi/);
+  draft('Pertanyaan dibatalkan'); sintaReply = deferred(); send();
   let stopDefaultPrevented = false;
-  find(ai(), node => node.type === 'Button' && text(node).includes('Hentikan')).props.onClick({ preventDefault() { stopDefaultPrevented = true; } });
-  assert.ok(stopDefaultPrevented, 'Stopping must not submit the restored draft when the button changes type');
-  assert.equal(calls[2].options.signal.aborted, true);
-  assert.equal(find(ai(), node => node.props?.id === 'ai-question').props.value, 'Pertanyaan kedua');
-  reply.resolve({ message: 'Late answer', model: 'test-model' }); await flush();
-  assert.doesNotMatch(text(ai()), /Late answer/);
-  draft('x'.repeat(4001)); send(); assert.equal(calls.length, 3);
-  draft('Tidak dikirim saat komposisi teks');
-  find(ai(), node => node.props?.id === 'ai-question').props.onKeyDown({ key: 'Enter', shiftKey: false, nativeEvent: { isComposing: true }, preventDefault() { throw new Error('IME composition intercepted'); } });
-  assert.equal(calls.length, 3);
-  for (let index = 0; index < 26; index++) {
-    reply = deferred(); draft(`Pertanyaan uji ${index}`); send();
-    reply.resolve({ message: 'a'.repeat(4100), model: 'test-model' }); await flush();
-  }
-  assert.equal(calls.at(-1).messages.length, 50);
-  assert.ok(calls.at(-1).messages.every(message => message.content.length <= 4000));
-  assert.ok(text(ai()).includes('a'.repeat(4100)), 'Complete answer retained in UI');
-  reply = deferred(); draft('Meninggalkan halaman saat menunggu'); send();
-  const leavingSignal = calls.at(-1).options.signal;
-  aiHooks.unmount();
-  assert.equal(leavingSignal.aborted, true, 'Leaving AI must cancel the pending request');
-  reply.resolve({ message: 'Late unmounted answer' }); await flush();
-  assert.doesNotMatch(text(ai()), /Late unmounted answer/);
+  find(renderSinta(), node => node.type === 'Button' && String(node.props?.['aria-label'] || '') === 'Hentikan permintaan').props.onClick({ preventDefault() { stopDefaultPrevented = true; } });
+  assert.ok(stopDefaultPrevented, 'Stopping Sinta request must prevent form submit');
+  assert.equal(sintaCalls.at(-1).options.signal.aborted, true);
+  assert.equal(find(renderSinta(), node => node.props?.id === 'sinta-question').props.value, 'Pertanyaan dibatalkan');
+  draft('x'.repeat(1001)); send(); assert.equal(sintaCalls.length, 3);
+  sintaHooks.unmount();
 
   const apiSource = fs.readFileSync('src/lib/api.ts', 'utf8');
   assert.match(apiSource, /signal: options\?\.signal/);
-  console.log('PASS metric animation/placeholder/reduced-motion/cleanup, active-model points cancellation, independent loading/retry, stale-response cancellation, dynamic cluster labels/table, AI double-send/error/retry/stop/history/input limits');
+  console.log('PASS metric animation/placeholder/reduced-motion/cleanup, active-model points cancellation, independent loading/retry, stale-response cancellation, dynamic cluster labels/table, Tanya Sinta role-gate/frames/ask/stop/retry');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

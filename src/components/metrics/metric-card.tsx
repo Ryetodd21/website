@@ -66,7 +66,7 @@ export function MetricCard({
         {badge && badgeType && <StatusBadge type={badgeType} label={badge} />}
       </div>
       <div className="flex items-center gap-2 min-w-0">
-        {Icon && <span className="mr-1 flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="size-5" strokeWidth={1.8} aria-hidden="true" /></span>}
+        {Icon && <span className="mr-1 flex size-10 shrink-0 items-center justify-center rounded-lg border border-hairline bg-card text-primary"><Icon className="size-5" strokeWidth={1.8} aria-hidden="true" /></span>}
         {pending && value == null ? <Skeleton height={36} width="55%" aria-hidden="true" /> : <p className="font-mono text-2xl sm:text-3xl font-bold text-ink leading-tight tabular-nums min-w-0 break-words">{value ?? "Belum tersedia"}</p>}
       </div>
       {sub && (

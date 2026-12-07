@@ -49,7 +49,7 @@ const nextConfig: NextConfig = {
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       {
         key: "Permissions-Policy",
-        value: "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()",
+        value: "camera=(), microphone=(self), geolocation=(self), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()",
       },
     ];
 
@@ -105,11 +105,11 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/ai/:path*",
+        source: "/sinta/:path*",
         headers: [
           {
             key: "Cache-Control",
-            value: "no-cache, no-store, must-revalidate",
+            value: "public, max-age=86400, must-revalidate",
           },
         ],
       },
