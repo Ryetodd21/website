@@ -45,6 +45,7 @@ import {
   preloadSintaFrames,
   preloadSintaIdleFrames,
   resolveSpeakingFrame,
+  SINTA_IDLE_FRAME_MS,
   SINTA_POSE_LABELS,
   sintaFrameSrc,
   sintaIdleFrameSrc,
@@ -341,7 +342,7 @@ export function SintaAssistant() {
     return () => clearTimeout(timerId);
   }, [isOpen, greetingActive, reducedMotion]);
 
-  // Idle art loop is separate from expression poses; switch back via neutral before speech.
+  // Idle art loop berganti 1 frame per 2 detik, terpisah dari pose ekspresi.
   useEffect(() => {
     if (!canRunIdleLoop) return;
     let index = 0;
@@ -349,7 +350,7 @@ export function SintaAssistant() {
     const tick = () => {
       setIdleFrame((index % 12) + 1);
       index += 1;
-      timerId = setTimeout(tick, 1000 / 6);
+      timerId = setTimeout(tick, SINTA_IDLE_FRAME_MS);
     };
     timerId = setTimeout(tick, 0);
     return () => clearTimeout(timerId);
@@ -425,12 +426,15 @@ export function SintaAssistant() {
             if (tts.duration_ms > 0) {
               durationMs = tts.duration_ms;
               if (segments.length) {
-                const slice = Math.max(1, Math.round(durationMs / segments.length));
-                segments = segments.map((s, idx) => ({
-                  ...s,
-                  start_ms: idx * slice,
-                  end_ms: idx === segments.length - 1 ? durationMs : (idx + 1) * slice,
-                }));
+                const totalChars = segments.reduce((sum, s) => sum + Math.max(1, s.text.length), 0);
+                let cursorMs = 0;
+                segments = segments.map((s, idx) => {
+                  const start_ms = cursorMs;
+                  const share = Math.max(1, Math.round((Math.max(1, s.text.length) / totalChars) * durationMs));
+                  const end_ms = idx === segments.length - 1 ? durationMs : Math.min(durationMs, cursorMs + share);
+                  cursorMs = end_ms;
+                  return { ...s, start_ms, end_ms };
+                });
               }
             }
           } catch {
@@ -763,7 +767,7 @@ export function SintaAssistant() {
 
   return (
     <div
-      className="fixed right-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-40 sm:right-6 md:bottom-5"
+      className="fixed right-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-40 sm:right-6 md:right-10 md:bottom-8 lg:right-12 lg:bottom-9"
       data-slot="sinta-widget"
     >
       {!isOpen ? (
@@ -791,7 +795,7 @@ export function SintaAssistant() {
               height={640}
               unoptimized
               className={cn(
-                "h-full w-full object-contain object-bottom drop-shadow-[0_8px_18px_rgba(0,0,0,0.22)] transition-transform duration-200 group-hover:scale-105",
+                "relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_8px_18px_rgba(0,0,0,0.22)] transition-transform duration-200 group-hover:scale-105",
                 characterMotionClass
               )}
             />
@@ -803,27 +807,28 @@ export function SintaAssistant() {
           </span>
         </button>
       ) : (
-        <section
-          role="dialog"
-          aria-label="Tanya Sinta"
-          className="flex max-h-[min(82dvh,680px)] w-[min(430px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-hairline bg-card shadow-[0_18px_48px_rgba(0,0,0,0.22)]"
-        >
-          {/* Header & Panggung Karakter Sinta */}
-          <div className="relative flex items-end gap-3 border-b border-hairline bg-gradient-to-br from-primary/10 via-paper to-card px-4 pt-3 pb-2.5">
-            <div className="relative h-36 w-30 shrink-0 select-none sm:h-40 sm:w-32">
-              <div aria-hidden="true" className="sinta-cloud absolute -bottom-1 left-1/2 z-0 h-5 w-28 -translate-x-1/2 sm:w-32" />
-              <Image
-                src={displayIdleFrame ? sintaIdleFrameSrc(displayIdleFrame) : sintaFrameSrc(displayFrame)}
-                alt={`Karakter Sinta — ${displayCaption}`}
-                width={512}
-                height={640}
-                unoptimized
-                className={cn(
-                  "h-full w-full object-contain object-bottom drop-shadow-[0_6px_14px_rgba(0,0,0,0.18)]",
-                  characterMotionClass
-                )}
-              />
-            </div>
+        <div className="flex items-end gap-4">
+          <section
+            role="dialog"
+            aria-label="Tanya Sinta"
+            className="flex max-h-[min(82dvh,680px)] w-[min(430px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-hairline bg-card shadow-[0_18px_48px_rgba(0,0,0,0.22)] md:w-[min(420px,calc(100vw-15.5rem))] lg:w-[430px]"
+          >
+            {/* Header & Panggung Karakter Sinta (di dalam header khusus mobile; desktop tampil di luar chat) */}
+            <div className="relative flex items-end gap-3 border-b border-hairline bg-gradient-to-br from-primary/10 via-paper to-card px-4 pt-3 pb-2.5">
+              <div className="relative h-36 w-30 shrink-0 select-none sm:h-40 sm:w-32 md:hidden">
+                <div aria-hidden="true" className="sinta-cloud absolute -bottom-1 left-1/2 z-0 h-5 w-28 -translate-x-1/2 sm:w-32" />
+                <Image
+                  src={displayIdleFrame ? sintaIdleFrameSrc(displayIdleFrame) : sintaFrameSrc(displayFrame)}
+                  alt={`Karakter Sinta — ${displayCaption}`}
+                  width={512}
+                  height={640}
+                  unoptimized
+                  className={cn(
+                    "relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_6px_14px_rgba(0,0,0,0.18)]",
+                    characterMotionClass
+                  )}
+                />
+              </div>
 
             <div className="min-w-0 flex-1 pb-1">
               <div className="flex items-start justify-between gap-2">
@@ -1309,7 +1314,28 @@ export function SintaAssistant() {
               <span>{input.length.toLocaleString("id-ID")} / 1.000</span>
             </p>
           </form>
-        </section>
+          </section>
+
+          {/* Desktop: Sinta berdiri di luar kotak chat, di sebelah kanan bawah */}
+          <div
+            data-slot="sinta-desktop-stage"
+            aria-hidden="true"
+            className="pointer-events-none relative hidden shrink-0 select-none md:block md:h-52 md:w-40 lg:h-60 lg:w-48"
+          >
+            <div className="sinta-cloud absolute -bottom-1 left-1/2 z-0 h-6 w-36 -translate-x-1/2 lg:w-44" />
+            <Image
+              src={displayIdleFrame ? sintaIdleFrameSrc(displayIdleFrame) : sintaFrameSrc(displayFrame)}
+              alt=""
+              width={512}
+              height={640}
+              unoptimized
+              className={cn(
+                "relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_10px_22px_rgba(0,0,0,0.22)]",
+                characterMotionClass
+              )}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

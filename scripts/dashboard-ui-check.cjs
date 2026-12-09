@@ -255,10 +255,11 @@ async function main() {
     { text: 'Segmen dua', pose: 39, emo: 'confident', start_ms: 4000, end_ms: 8000 },
   ];
   const vis = [[0, 2], [1500, 3], [2200, 6], [5500, 7]];
-  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 200, segments: segs, visemes: vis, reducedMotion: false }).frame, 46, 'Intro beat shows contextual gesture');
-  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: false }).frame, 6, 'Mid-segment follows ElevenLabs viseme alignment');
+  assert.equal(sintaFrames.SINTA_IDLE_FRAME_MS, 2000, 'Idle loop switches 1 frame per 2 seconds');
+  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 200, segments: segs, visemes: vis, reducedMotion: false }).frame, 46, 'First sentence shows its single pose frame');
+  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: false }).frame, 46, 'Mid-sentence holds 1 frame for the entire sentence without viseme flicker');
   assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: true }).frame, 46, 'Reduced motion holds contextual pose without fast lip swap');
-  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 4200, segments: segs, visemes: vis, reducedMotion: false }).frame, 39, 'Second segment switches gesture pose');
+  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 4200, segments: segs, visemes: vis, reducedMotion: false }).frame, 39, 'Second sentence switches gesture pose');
 
   // Uji encoder WAV PCM16 16kHz (kompatibel Vosk & Whisper)
   const sintaAudio = load('src/lib/sinta-audio.ts', {});
@@ -298,6 +299,12 @@ async function main() {
   const launcher = find(renderSinta(), node => node.type === 'button' && String(node.props?.['aria-label'] || '').includes('Aktifkan Tanya Sinta'));
   assert.ok(launcher, 'Dosen sees floating Tanya Sinta launcher');
   launcher.props.onClick();
+  const openedTree = renderSinta();
+  const sintaDialog = find(openedTree, node => node.type === 'section' && node.props?.role === 'dialog');
+  const desktopStage = find(openedTree, node => node.props?.['data-slot'] === 'sinta-desktop-stage');
+  assert.ok(sintaDialog && desktopStage, 'Desktop Sinta stage must render alongside open chat');
+  assert.equal(nodes(sintaDialog, node => node.props?.['data-slot'] === 'sinta-desktop-stage').length, 0, 'Desktop Sinta stage must live outside the chat dialog');
+  assert.match(String(openedTree.props?.className || ''), /md:right-10/, 'Desktop Sinta widget is inset from the bottom-right edge');
   const sintaImgSrc = () => find(renderSinta(), node => typeof node.props?.src === 'string' && node.props.src.startsWith('/sinta/')).props.src;
   assert.match(sintaImgSrc(), /^\/sinta\/frames\/sinta_/, 'Open panel during greeting must render expression frame, not idle loop');
   const draft = value => find(renderSinta(), node => node.props?.id === 'sinta-question').props.onChange({ target: { value } });

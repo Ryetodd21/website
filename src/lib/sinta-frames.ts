@@ -2,6 +2,7 @@ import type { SintaSegment } from "@/lib/api";
 
 export const SINTA_FRAME_COUNT = 60;
 export const SINTA_IDLE_FRAME_COUNT = 12;
+export const SINTA_IDLE_FRAME_MS = 2000;
 
 /** Path WebP 512x640 RGBA transparan untuk nomor frame 1..60. */
 export function sintaFrameSrc(frame: number): string {
@@ -9,7 +10,7 @@ export function sintaFrameSrc(frame: number): string {
   return `/sinta/frames/sinta_${String(clamped).padStart(4, "0")}.webp`;
 }
 
-/** Existing 12-frame breathing loop, rendered as static assets at 6 fps. */
+/** Existing 12-frame breathing loop, rendered as static assets at 1 frame per 2 seconds. */
 export function sintaIdleFrameSrc(frame: number): string {
   const clamped = Math.min(SINTA_IDLE_FRAME_COUNT, Math.max(1, Math.round(frame) || 1));
   return `/sinta/idle/idle_${String(clamped).padStart(4, "0")}.webp`;
@@ -94,61 +95,24 @@ export const THINKING_CYCLE: Array<{ frame: number; ms: number }> = [
 
 /**
  * Tentukan frame Sinta pada waktu `elapsedMs` selama jawaban dibacakan:
- * - Di awal tiap segmen (~1.25s) dan ekor segmen (~0.45s), tampilkan pose gesture konteks
- *   (`segment.pose`) supaya bahasa tubuh berubah jelas sesuai topik kalimat.
- * - Di tengah segmen (kecuali `reducedMotion`), sinkronkan frame mulut 1..10 berdasarkan
- *   `visemes` hasil alignment karakter ElevenLabs (+ kedip natural periodik).
+ * 1 kalimat (segmen) menampilkan 1 pose frame (`activeSegment.pose`) secara penuh
+ * tanpa pergantian viseme cepat di tengah kalimat.
  */
 export function resolveSpeakingFrame(params: {
   elapsedMs: number;
   segments: SintaSegment[];
-  visemes: Array<[number, number]>;
-  reducedMotion: boolean;
+  visemes?: Array<[number, number]>;
+  reducedMotion?: boolean;
 }): { frame: number; activeSegment: SintaSegment | null } {
-  const { elapsedMs, segments, visemes, reducedMotion } = params;
+  const { elapsedMs, segments } = params;
   const activeSegment =
     segments.find((s) => elapsedMs >= s.start_ms && elapsedMs < s.end_ms) ??
     segments[segments.length - 1] ??
     null;
 
-  const segPose = activeSegment?.pose ?? 37;
-  if (reducedMotion || !visemes.length) {
-    return { frame: segPose, activeSegment };
-  }
-
-  if (activeSegment) {
-    const intoSeg = elapsedMs - activeSegment.start_ms;
-    const leftSeg = activeSegment.end_ms - elapsedMs;
-    const segLen = activeSegment.end_ms - activeSegment.start_ms;
-    // Tampilkan gesture konteks pada beat awal kalimat dan transisi akhir kalimat
-    const introHold = Math.min(1250, segLen * 0.35);
-    const outroHold = segLen > 2400 ? 450 : 0;
-    if (intoSeg < introHold || leftSeg < outroHold) {
-      return { frame: segPose, activeSegment };
-    }
-  }
-
-  // Kedip singkat natural tiap ~3.4 detik saat lip-sync
-  const blinkPhase = elapsedMs % 3400;
-  if (blinkPhase > 3240) {
-    return { frame: 10, activeSegment };
-  }
-
-  // Binary search viseme terakhir <= elapsedMs
-  let lo = 0;
-  let hi = visemes.length - 1;
-  let found = 0;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (visemes[mid][0] <= elapsedMs) {
-      found = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  const mouthFrame = visemes[found]?.[1] ?? 1;
-  return { frame: mouthFrame >= 1 && mouthFrame <= 10 ? mouthFrame : 1, activeSegment };
+  const rawPose = activeSegment?.pose ?? 37;
+  const frame = Math.min(SINTA_FRAME_COUNT, Math.max(1, Math.round(rawPose) || 37));
+  return { frame, activeSegment };
 }
 
 const preloadedFrames = new Set<number>();
