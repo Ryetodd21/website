@@ -361,6 +361,30 @@ async function main() {
   speechSession.stop();
   assert.equal(speechEvents.final[0], 'arti badge klaster');
 
+  // Browser yang tidak pernah memicu `onend` setelah `stop()` tidak boleh membuat
+  // status "Merekam" tersangkut: timer fallback menyelesaikan sesi dengan teks terakhir.
+  const stuckTimers = [];
+  const stuckWindow = {
+    webkitSpeechRecognition: function StuckSpeechRecognition() {
+      return { start() {}, stop() {}, abort() {} };
+    },
+  };
+  const sintaAudioStuck = load('src/lib/sinta-audio.ts', {}, {
+    window: stuckWindow,
+    setTimeout: fn => { stuckTimers.push(fn); return stuckTimers.length; },
+    clearTimeout: () => {},
+  });
+  const stuckFinals = [];
+  const stuckSession = sintaAudioStuck.startBrowserSpeechRecognition({
+    lang: 'id',
+    onFinal: text => stuckFinals.push(text),
+    onError: () => {},
+  });
+  stuckSession.stop();
+  assert.equal(stuckTimers.length, 1, 'Stopping browser speech schedules an onend fallback timer');
+  stuckTimers[0]();
+  assert.equal(stuckFinals.length, 1, 'Fallback resolves speech session when browser never fires onend');
+
   const stageHooks = hooks();
   const SintaStage = load('src/components/sinta/sinta-stage.tsx', {
     react: stageHooks.api,
@@ -469,7 +493,31 @@ async function main() {
   assert.ok(stopDefaultPrevented, 'Stopping Sinta request must prevent form submit');
   assert.equal(sintaCalls.at(-1).options.signal.aborted, true);
   assert.equal(find(renderSinta(), node => node.props?.id === 'sinta-question').props.value, 'Pertanyaan dibatalkan');
-  draft('x'.repeat(1001)); send(); assert.equal(sintaCalls.length, 3);
+  // Membersihkan percakapan saat request in-flight wajib membatalkan request itu;
+  // tanpa abort, jawaban yang tiba belakangan menempel lagi ke riwayat kosong.
+  draft('Pertanyaan saat dibersihkan'); sintaReply = deferred(); send();
+  find(renderSinta(), node => node.type === 'button' && String(node.props?.['aria-label'] || '') === 'Bersihkan percakapan Sinta').props.onClick();
+  assert.equal(sintaCalls.at(-1).options.signal.aborted, true, 'Clearing chat must abort in-flight ask');
+  sintaReply.resolve({
+    source: 'bank', entry_id: 'stale', domain: 'sinta', route: '*', title: 'Stale', category: 'guide',
+    markdown: 'Jawaban usang', spoken_text: 'Jawaban usang', audio_url: null, duration_ms: 2000,
+    segments: [segs[0]], visemes: vis, related: [],
+  });
+  await flush();
+  assert.doesNotMatch(text(renderSinta()), /Jawaban usang/, 'Stale answer must not repopulate cleared chat');
+  draft('x'.repeat(1001)); send(); assert.equal(sintaCalls.length, 4);
+  // Menutup panel saat request in-flight juga wajib membatalkan request itu.
+  draft('Pertanyaan saat panel ditutup'); sintaReply = deferred(); send();
+  find(renderSinta(), node => node.type === 'button' && String(node.props?.['aria-label'] || '') === 'Tutup jendela Tanya Sinta').props.onClick();
+  assert.equal(sintaCalls.at(-1).options.signal.aborted, true, 'Closing Sinta panel must abort in-flight ask');
+  sintaReply.resolve({
+    source: 'bank', entry_id: 'stale-close', domain: 'sinta', route: '*', title: 'Stale', category: 'guide',
+    markdown: 'Jawaban saat panel tertutup', spoken_text: 'Jawaban saat panel tertutup', audio_url: null, duration_ms: 2000,
+    segments: [segs[0]], visemes: vis, related: [],
+  });
+  await flush();
+  find(renderSinta(), node => node.type === 'button' && String(node.props?.['aria-label'] || '').includes('Aktifkan Tanya Sinta')).props.onClick();
+  assert.doesNotMatch(text(renderSinta()), /Jawaban saat panel tertutup/, 'Stale answer must not appear after reopening closed panel');
   sintaHooks.unmount();
 
   const audioHooks = hooks();
@@ -513,6 +561,13 @@ async function main() {
   assert.ok(nextFrame, 'Single-segment audio playback must schedule requestAnimationFrame');
   nextFrame();
   assert.equal(elapsedSamples[1], 200, 'Single-segment audio must not produce NaN elapsedMs');
+  // Membisukan suara saat Sinta bersuara harus menghentikan animasi bicara, dan
+  // callback frame usang tidak boleh menjadwalkan dirinya lagi.
+  const staleFrame = nextFrame;
+  find(renderAudioSinta(), node => node.type === 'button' && node.props?.['aria-label'] === 'Bisukan suara Sinta').props.onClick();
+  assert.equal(find(renderAudioSinta(), node => node.type === 'SintaStage').props.wantSpeaking, false, 'Muting must stop speaking animation');
+  staleFrame();
+  assert.equal(nextFrame, null, 'Stale playback frame must not reschedule after mute');
   audioHooks.unmount();
 
   const apiSource = fs.readFileSync('src/lib/api.ts', 'utf8');

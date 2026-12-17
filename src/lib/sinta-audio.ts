@@ -253,14 +253,29 @@ export function startBrowserSpeechRecognition(options: {
     stop() {
       clearSilence();
       if (cancelled || settled) return;
+      const finishWithLatest = () => {
+        if (cancelled || settled) return;
+        settled = true;
+        options.onFinal((finalText || latestCombined).trim());
+        options.onEnd?.();
+      };
       try {
         rec.stop();
       } catch {
         // Jika browser sudah menghentikan recognition, selesaikan langsung dengan teks terakhir
-        settled = true;
-        options.onFinal((finalText || latestCombined).trim());
-        options.onEnd?.();
+        finishWithLatest();
+        return;
       }
+      // `onend` bisa terpanggil sinkron di dalam `stop()`; jangan pasang timer
+      // bila sesi sudah selesai.
+      if (settled) return;
+      // Sebagian browser tidak pernah memicu `onend` setelah `stop()` (mis. sesi
+      // yang macet), yang membuat UI tersangkut "Merekam". Selesaikan dengan
+      // teks terakhir agar status selalu pulih.
+      silenceTimer = setTimeout(() => {
+        silenceTimer = null;
+        finishWithLatest();
+      }, 1200);
     },
     cancel() {
       cancelled = true;
@@ -300,10 +315,20 @@ export async function startSintaMicRecorder(
     },
   });
 
-  const audioCtx = new AudioContext();
-  const source = audioCtx.createMediaStreamSource(stream);
-  // shortcut: ScriptProcessorNode dipakai agar 0 file AudioWorklet terpisah; cukup untuk rekaman singkat <=20 detik.
-  const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  let audioCtx: AudioContext;
+  let source: MediaStreamAudioSourceNode;
+  let processor: ScriptProcessorNode;
+  try {
+    audioCtx = new AudioContext();
+    source = audioCtx.createMediaStreamSource(stream);
+    // shortcut: ScriptProcessorNode dipakai agar 0 file AudioWorklet terpisah; cukup untuk rekaman singkat <=20 detik.
+    processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  } catch (err) {
+    // Tanpa ini track mikrofon tetap hidup (indikator rekaman browser menyala)
+    // meski sesi gagal dibuat dan tidak pernah bisa di-cancel.
+    stream.getTracks().forEach((track) => track.stop());
+    throw err;
+  }
   const chunks: Float32Array[] = [];
   let closed = false;
 

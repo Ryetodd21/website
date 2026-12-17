@@ -163,11 +163,20 @@ export function SintaAssistant() {
   const askAbortRef = useRef<AbortController | null>(null);
   const asrAbortRef = useRef<AbortController | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
+  /// Generasi pemutaran jawaban. Dinaikkan `stopPlayback()` agar kelanjutan async
+  /// `playAnswer` (TTS/audio/timer) yang sudah usang tidak menyalakan ulang animasi.
+  const playbackSeqRef = useRef(0);
   const micSessionRef = useRef<SintaMicSession | null>(null);
   const browserSpeechRef = useRef<SintaBrowserSpeechSession | null>(null);
   const recordTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordMaxRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSendRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /// Generasi sesi mikrofon/ASR. Dinaikkan saat batal/tutup agar `getUserMedia`
+  /// yang selesai terlambat tidak memasang sesi rekaman pada panel yang sudah ditutup.
+  const voiceSeqRef = useRef(0);
+  /// Menahan klik ganda tombol mikrofon selama `getUserMedia` belum resolve,
+  /// agar tidak ada dua sesi rekaman/stream mikrofon yang hidup bersamaan.
+  const micStartingRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobUrlsRef = useRef<Map<string, string>>(new Map());
   const rafRef = useRef<number | null>(null);
@@ -182,6 +191,7 @@ export function SintaAssistant() {
   const pageTitle = ROUTE_LABELS[pathname] ?? "Workspace Staf";
 
   const stopPlayback = useCallback(() => {
+    playbackSeqRef.current += 1;
     ttsAbortRef.current?.abort();
     ttsAbortRef.current = null;
     if (rafRef.current !== null) {
@@ -233,6 +243,8 @@ export function SintaAssistant() {
   }, []);
 
   const cancelMicAndAsr = useCallback(() => {
+    voiceSeqRef.current += 1;
+    micStartingRef.current = false;
     clearVoiceTimers();
     browserSpeechRef.current?.cancel();
     browserSpeechRef.current = null;
@@ -246,6 +258,18 @@ export function SintaAssistant() {
     setLiveTranscript("");
     setVoiceDraft(null);
   }, [clearVoiceTimers]);
+
+  // Menutup panel harus membatalkan pekerjaan yang masih berjalan: request `ask`
+  // yang tiba belakangan tidak boleh menambah pesan/bersuara saat panel tertutup.
+  const closePanel = useCallback(() => {
+    askAbortRef.current?.abort();
+    askAbortRef.current = null;
+    setPendingQuestion(null);
+    stopPlayback();
+    cancelMicAndAsr();
+    setIsOpen(false);
+    setTimeout(() => launcherRef.current?.focus({ preventScroll: true }), 20);
+  }, [cancelMicAndAsr, stopPlayback]);
 
   // Lifecycle cleanup total saat unmount
   useEffect(() => {
@@ -300,9 +324,18 @@ export function SintaAssistant() {
   useEffect(() => {
     if (!isStaff || !isOpen) return;
     preloadSpeakingSheets();
-    if (reducedMotion) {
-      preloadSintaFrames(CORE_PRELOAD_FRAMES);
-    }
+  }, [isStaff, isOpen]);
+
+  // Frame fallback untuk mode kurangi-gerak; dipisah agar perubahan preferensi
+  // tidak memicu ulang permintaan katalog ke server.
+  useEffect(() => {
+    if (!isStaff || !isOpen || !reducedMotion) return;
+    preloadSintaFrames(CORE_PRELOAD_FRAMES);
+  }, [isStaff, isOpen, reducedMotion]);
+
+  // Katalog topik halaman aktif (hanya saat panel terbuka)
+  useEffect(() => {
+    if (!isStaff || !isOpen) return;
     const controller = new AbortController();
     getSintaCatalog(pathname, controller.signal)
       .then((res) => {
@@ -319,7 +352,7 @@ export function SintaAssistant() {
     return () => {
       controller.abort();
     };
-  }, [isStaff, isOpen, pathname, reducedMotion]);
+  }, [isStaff, isOpen, pathname]);
 
   // Fokus otomatis ke textarea saat panel dibuka; Escape menutup panel
   useEffect(() => {
@@ -330,10 +363,7 @@ export function SintaAssistant() {
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        stopPlayback();
-        cancelMicAndAsr();
-        setIsOpen(false);
-        setTimeout(() => launcherRef.current?.focus({ preventScroll: true }), 20);
+        closePanel();
       }
     };
     window.addEventListener("keydown", handleKey);
@@ -341,7 +371,7 @@ export function SintaAssistant() {
       clearTimeout(focusTimer);
       window.removeEventListener("keydown", handleKey);
     };
-  }, [isOpen, stopPlayback, cancelMicAndAsr]);
+  }, [isOpen, closePanel]);
 
   // Auto-scroll percakapan internal
   useEffect(() => {
@@ -360,6 +390,7 @@ export function SintaAssistant() {
   const playAnswer = useCallback(
     async (data: PlaybackData, allowAudio: boolean) => {
       stopPlayback();
+      const playbackSeq = playbackSeqRef.current;
       const firstStyles = data.segments[0] ? getSegmentSpeakingStyles(data.segments[0]) : ["warm" as const];
       const initialStyle = firstStyles[0] ?? "warm";
       setSpeakingStyle(initialStyle);
@@ -388,8 +419,12 @@ export function SintaAssistant() {
               { text: data.spokenText.slice(0, 600), emo: data.emo || "warm" },
               { signal: ctrl.signal }
             );
-            if (!aliveRef.current || ctrl.signal.aborted) return;
+            if (!aliveRef.current || ctrl.signal.aborted || playbackSeqRef.current !== playbackSeq) return;
             const blobUrl = base64ToAudioBlobUrl(tts.audio_base64, tts.content_type);
+            // Ganti URL lama untuk pesan yang sama (mis. putar ulang setelah
+            // TTS gagal sebagian) agar blob sebelumnya tidak menumpuk di memori.
+            const previousUrl = blobUrlsRef.current.get(data.messageId);
+            if (previousUrl) URL.revokeObjectURL(previousUrl);
             blobUrlsRef.current.set(data.messageId, blobUrl);
             audioSrc = blobUrl;
             if (tts.visemes?.length) visemes = tts.visemes;
@@ -416,7 +451,7 @@ export function SintaAssistant() {
         }
       }
 
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || playbackSeqRef.current !== playbackSeq) return;
 
       let lastStyle: SintaSpeakingStyle | "" = "";
       let lastFallbackFrame = -1;
@@ -457,7 +492,7 @@ export function SintaAssistant() {
         }
         const startTime = nowMs();
         const step = () => {
-          if (!aliveRef.current) return;
+          if (!aliveRef.current || playbackSeqRef.current !== playbackSeq) return;
           const elapsed = nowMs() - startTime;
           applySpokenFrameAt(elapsed);
           if (elapsed < durationMs) {
@@ -499,6 +534,9 @@ export function SintaAssistant() {
               rafRef.current = requestAnimationFrame(syncAudioFrame);
             }
           } catch {
+            // Pemutaran dihentikan (`stopPlayback`/panggilan ulang) tidak boleh
+            // menghidupkan animasi timer untuk jawaban yang sudah usang.
+            if (audioRef.current !== audio) return;
             audioRef.current = null;
             runTimerAnimation();
           }
@@ -514,6 +552,7 @@ export function SintaAssistant() {
           void playNext();
         };
         audio.onerror = () => {
+          if (audioRef.current !== audio) return;
           audioRef.current = null;
           runTimerAnimation();
         };
@@ -529,6 +568,12 @@ export function SintaAssistant() {
   async function handleAsk(questionOverride?: string, entryId?: string) {
     const trimmed = (questionOverride ?? input).trim();
     if (!trimmed || trimmed.length > 1000 || askAbortRef.current) return;
+    // Mikrofon/ASR yang masih berjalan tidak boleh tumpang tindih dengan request
+    // teks (jawaban + suara akan berebut `speakingMessageId` dan fokus input).
+    // Cek lewat ref (bukan state) agar closure timer auto-kirim tidak basi.
+    if (micStartingRef.current || micSessionRef.current || browserSpeechRef.current || asrAbortRef.current) {
+      return;
+    }
 
     if (autoSendRef.current !== null) {
       clearTimeout(autoSendRef.current);
@@ -612,14 +657,11 @@ export function SintaAssistant() {
   }
 
   function handleToggleSound() {
-    setSoundEnabled((prev) => {
-      const next = !prev;
-      if (!next && audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
-      return next;
-    });
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    // Membisukan saat Sinta sedang bersuara harus menghentikan pemutaran &
+    // animasi; membiarkan audio dijeda membuat status "Berbicara" tersangkut.
+    if (!next) stopPlayback();
   }
 
   function scheduleVoiceDraftAutoSend(heard: string, engine: string, lang: SintaAsrLang) {
@@ -628,6 +670,18 @@ export function SintaAssistant() {
       autoSendRef.current = null;
       if (!aliveRef.current) return;
       setVoiceDraft(null);
+      // Jika masih ada pertanyaan lain / mikrofon yang berjalan, jangan buang
+      // hasil ASR: kembalikan ke kolom pesan agar pengguna bisa mengirimnya nanti.
+      const busy =
+        Boolean(askAbortRef.current) ||
+        micStartingRef.current ||
+        micSessionRef.current !== null ||
+        browserSpeechRef.current !== null ||
+        asrAbortRef.current !== null;
+      if (busy || heard.length > 1000) {
+        setInput(heard.slice(0, 1000));
+        return;
+      }
       void handleAsk(heard);
     }, 1800);
   }
@@ -637,12 +691,17 @@ export function SintaAssistant() {
       setError("Pengenalan suara server dijeda selama pelatihan model ML berlangsung.");
       return;
     }
+    const seq = voiceSeqRef.current;
+    micStartingRef.current = true;
     try {
       const session = await startSintaMicRecorder();
-      if (!aliveRef.current) {
+      // `getUserMedia` bisa selesai setelah panel ditutup / rekaman dibatalkan;
+      // sesi lama tidak boleh memasang mikrofon pada UI yang sudah berubah.
+      if (!aliveRef.current || voiceSeqRef.current !== seq) {
         session.cancel();
         return;
       }
+      clearVoiceTimers();
       micSessionRef.current = session;
       setIsRecording(true);
       setRecordSeconds(0);
@@ -653,11 +712,19 @@ export function SintaAssistant() {
         void handleStopRecording();
       }, 20_000);
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Izin mikrofon ditolak atau perangkat audio tidak ditemukan."
-      );
+      // Panel ditutup / rekaman dibatalkan saat izin mikrofon masih diproses:
+      // jangan tampilkan galat pada panel yang sudah tidak relevan.
+      if (aliveRef.current && voiceSeqRef.current === seq) {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "Izin mikrofon ditolak atau perangkat audio tidak ditemukan."
+        );
+      }
+    } finally {
+      // Hanya sesi yang masih generasi sama yang boleh melepas kunci; sesi
+      // usang yang resolve terlambat tidak boleh membuka jalan bagi sesi ketiga.
+      if (voiceSeqRef.current === seq) micStartingRef.current = false;
     }
   }
 
@@ -704,11 +771,22 @@ export function SintaAssistant() {
   }
 
   async function handleToggleMic() {
-    if (isRecording) {
+    // `browserSpeechRef` ikut dicek agar klik kedua pada tick yang sama tetap
+    // menghentikan sesi yang sudah dimulai, bukan memulai sesi baru.
+    if (isRecording || browserSpeechRef.current) {
       await handleStopRecording();
       return;
     }
-    if (isLoading || isTranscribing) return;
+    // `isRecording` baru true setelah `getUserMedia` resolve; kunci ini mencegah
+    // klik kedua membuat sesi/stream mikrofon kedua yang saling menimpa.
+    if (
+      micStartingRef.current ||
+      micSessionRef.current ||
+      isLoading ||
+      isTranscribing
+    ) {
+      return;
+    }
     cancelMicAndAsr();
     stopPlayback();
     setGreetingActive(false);
@@ -770,8 +848,21 @@ export function SintaAssistant() {
   }
 
   function handleClearChat() {
+    // Request yang masih berjalan harus dibatalkan: tanpa ini jawaban yang tiba
+    // setelah percakapan dibersihkan akan menempel lagi ke riwayat kosong.
+    askAbortRef.current?.abort();
+    askAbortRef.current = null;
+    setPendingQuestion(null);
+    if (typingTimerRef.current !== null) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    setIsTypingInput(false);
     stopPlayback();
     cancelMicAndAsr();
+    const blobMap = blobUrlsRef.current;
+    blobMap.forEach((url) => URL.revokeObjectURL(url));
+    blobMap.clear();
     setMessages([]);
     setInput("");
     setError(null);
@@ -912,12 +1003,7 @@ export function SintaAssistant() {
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      stopPlayback();
-                      cancelMicAndAsr();
-                      setIsOpen(false);
-                      setTimeout(() => launcherRef.current?.focus({ preventScroll: true }), 20);
-                    }}
+                    onClick={closePanel}
                     aria-label="Tutup jendela Tanya Sinta"
                     title="Perkecil ke pojok kanan bawah"
                     className="flex size-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-ink"
@@ -1168,6 +1254,12 @@ export function SintaAssistant() {
                   <button
                     type="button"
                     onClick={() => {
+                      // Batalkan timer auto-kirim: tanpa ini pertanyaan yang sama
+                      // terkirim dua kali (klik manual + timer 1,8 dtk).
+                      if (autoSendRef.current !== null) {
+                        clearTimeout(autoSendRef.current);
+                        autoSendRef.current = null;
+                      }
                       const textToSend = voiceDraft.text;
                       setVoiceDraft(null);
                       void handleAsk(textToSend);
