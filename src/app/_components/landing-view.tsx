@@ -93,9 +93,9 @@ const STEPS = [
 
 const FEATURES = [
   { kind: "stream" as const,    title: "Riwayat per kelas", desc: "Di dashboard, catatan diperbarui saat data masuk. Sinkronisasi ulang memperbarui catatan kelas yang sama; kelas lain tetap punya baris sendiri." },
-  { kind: "cluster" as const,   title: "Pola penggunaan", desc: "PCA dan K-Means mengelompokkan pola yang mirip. Nomor kelompok bukan peringkat; skor distraksi dihitung terpisah." },
+  { kind: "cluster" as const,   title: "Pola penggunaan", desc: "PCA dan K-Means native di Rust mengelompokkan pola yang mirip. Nomor kelompok bukan peringkat; skor distraksi dihitung terpisah." },
   { kind: "trend" as const,     title: "Laporan per periode", desc: "Bandingkan minggu kuliah, pilih program studi yang ingin ditinjau, lalu unduh laporan untuk dibahas saat bimbingan." },
-  { kind: "ai" as const,        title: "Tanya Sinta", desc: "Asisten pemandu interaktif di pojok kanan bawah dashboard staf untuk menjelaskan fungsi halaman, grafik, kartu, badge, dan tombol secara rinci." },
+  { kind: "ai" as const,        title: "Tanya Sinta", desc: "Asisten pemandu interaktif berbasis teks dan suara (ID/EN) di pojok kanan bawah dashboard staf untuk menjelaskan fungsi halaman, grafik, kartu, badge, dan tombol." },
   { kind: "lock" as const,      title: "Akses sesuai peran", desc: "Mahasiswa melihat catatan sendiri di Android. Dosen meninjau mahasiswa di jurusannya, sedangkan admin mengelola akses akun." },
   { kind: "cloud" as const,     title: "Catatan luring", desc: "Di aplikasi, status tertunda berarti catatan masih menunggu konfirmasi server. Mahasiswa dapat memeriksa statusnya di riwayat sinkronisasi." },
   { kind: "pin" as const,       title: "Lokasi saat kuliah", desc: "Jika izin lokasi tersedia, aplikasi memeriksa perkiraan posisi ponsel terhadap area kampus. Hasil ini bukan bukti kehadiran di ruang kelas." },
@@ -173,24 +173,219 @@ function EyebrowLabel({
 function StudyIllustration() {
   return (
     <figure className="mx-auto w-full max-w-[360px]">
-      <svg viewBox="0 0 360 280" className="w-full h-auto text-primary" aria-hidden="true">
-        <circle cx="190" cy="135" r="118" fill="currentColor" opacity="0.06" />
-        <rect x="72" y="48" width="258" height="174" rx="14" fill="var(--paper)" stroke="var(--hairline)" strokeWidth="2" />
-        <path d="M72 82h258" stroke="var(--hairline)" strokeWidth="2" />
-        <circle cx="91" cy="65" r="4" fill="currentColor" />
-        <path d="M106 65h65M96 103h78" stroke="var(--ink)" strokeWidth="5" strokeLinecap="round" opacity="0.65" />
-        <path d="M96 132h210M96 158h210M96 184h210" stroke="var(--hairline)" strokeDasharray="3 5" />
-        <path d="M100 174l40-19 38 8 42-36 38 9 43-29" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx="220" cy="127" r="5" fill="currentColor" />
-        <circle cx="301" cy="107" r="5" fill="currentColor" />
-        <path d="M177 222v22m-34 0h68" stroke="var(--ink)" strokeWidth="4" strokeLinecap="round" />
-        <rect x="22" y="114" width="91" height="144" rx="16" fill="var(--paper)" stroke="var(--ink)" strokeWidth="2.5" />
-        <path d="M55 125h25M56 246h23" stroke="var(--ink)" strokeWidth="3" strokeLinecap="round" />
-        <circle cx="68" cy="170" r="24" fill="currentColor" opacity="0.1" />
-        <path d="M55 170l9 9 17-20" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M42 211h51M42 222h34" stroke="var(--ink)" strokeWidth="4" strokeLinecap="round" opacity="0.45" />
+      <svg
+        viewBox="0 0 360 280"
+        className="w-full h-auto text-ink"
+        aria-hidden="true"
+      >
+        {/* Bingkai pelat editorial datar + tanda registrasi sudut */}
+        <rect
+          x="14"
+          y="14"
+          width="332"
+          height="252"
+          rx="1.5"
+          fill="var(--paper)"
+          stroke="var(--hairline)"
+          strokeWidth="1"
+        />
+        <path
+          d="M14 22V14h8M338 14h8v8M14 258v8h8M338 266h8v-8"
+          fill="none"
+          stroke="var(--ink)"
+          strokeWidth="1"
+        />
+
+        {/* Header pelat: nomor figur + zona waktu */}
+        <circle cx="28" cy="30" r="2.5" fill="var(--primary)" />
+        <text
+          x="36"
+          y="33"
+          fontFamily="var(--font-jetbrains-mono), monospace"
+          fontSize="7.5"
+          fontWeight="600"
+          letterSpacing="1.1"
+          fill="currentColor"
+          opacity="0.72"
+        >
+          FIG. 01 · KONTEKS KULIAH
+        </text>
+        <text
+          x="336"
+          y="33"
+          textAnchor="end"
+          fontFamily="var(--font-jetbrains-mono), monospace"
+          fontSize="7"
+          letterSpacing="0.9"
+          fill="currentColor"
+          opacity="0.55"
+        >
+          WITA · UTC+8
+        </text>
+        <line x1="24" y1="44" x2="336" y2="44" stroke="var(--hairline)" strokeWidth="1" />
+
+        {/* Panel kiri atas: lini masa pemakaian layar vs pita jadwal kuliah */}
+        <rect
+          x="24"
+          y="56"
+          width="204"
+          height="126"
+          rx="1.5"
+          fill="none"
+          stroke="var(--hairline)"
+          strokeWidth="1"
+        />
+        <text
+          x="32"
+          y="69"
+          fontFamily="var(--font-jetbrains-mono), monospace"
+          fontSize="6.5"
+          letterSpacing="0.8"
+          fill="currentColor"
+          opacity="0.6"
+        >
+          LAYAR VS JADWAL
+        </text>
+        {/* Pita vertikal sesi kuliah */}
+        <rect
+          x="108"
+          y="74"
+          width="66"
+          height="88"
+          fill="var(--primary)"
+          opacity="0.09"
+        />
+        <line
+          x1="108"
+          y1="74"
+          x2="108"
+          y2="162"
+          stroke="var(--primary)"
+          strokeWidth="1"
+          strokeDasharray="2 3"
+          opacity="0.55"
+        />
+        <line
+          x1="174"
+          y1="74"
+          x2="174"
+          y2="162"
+          stroke="var(--primary)"
+          strokeWidth="1"
+          strokeDasharray="2 3"
+          opacity="0.55"
+        />
+        <text
+          x="141"
+          y="84"
+          textAnchor="middle"
+          fontFamily="var(--font-jetbrains-mono), monospace"
+          fontSize="6"
+          fontWeight="600"
+          letterSpacing="0.7"
+          fill="var(--primary)"
+        >
+          SESI KULIAH
+        </text>
+        {/* Gridline horizontal */}
+        <line x1="34" y1="100" x2="218" y2="100" stroke="var(--hairline)" strokeWidth="1" strokeDasharray="2 4" />
+        <line x1="34" y1="126" x2="218" y2="126" stroke="var(--hairline)" strokeWidth="1" strokeDasharray="2 4" />
+        <line x1="34" y1="152" x2="218" y2="152" stroke="var(--hairline)" strokeWidth="1" />
+        {/* Kurva layar dasar + segmen sorotan saat sesi kuliah */}
+        <polyline
+          points="36,142 64,128 92,135 108,118"
+          fill="none"
+          stroke="var(--ink)"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <polyline
+          points="108,118 128,104 152,110 174,121"
+          fill="none"
+          stroke="var(--primary)"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <polyline
+          points="174,121 196,130 216,112"
+          fill="none"
+          stroke="var(--ink)"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="108" cy="118" r="2.75" fill="var(--paper)" stroke="var(--primary)" strokeWidth="1.5" />
+        <circle cx="128" cy="104" r="2.75" fill="var(--paper)" stroke="var(--primary)" strokeWidth="1.5" />
+        <circle cx="174" cy="121" r="2.75" fill="var(--paper)" stroke="var(--primary)" strokeWidth="1.5" />
+        {/* Label sumbu waktu mono */}
+        <text x="42" y="172" textAnchor="middle" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="6" fill="currentColor" opacity="0.55">08:00</text>
+        <text x="108" y="172" textAnchor="middle" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="6" fill="currentColor" opacity="0.72">10:00</text>
+        <text x="174" y="172" textAnchor="middle" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="6" fill="currentColor" opacity="0.72">12:00</text>
+        <text x="212" y="172" textAnchor="middle" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="6" fill="currentColor" opacity="0.55">15:00</text>
+
+        {/* Panel kanan atas: ruang proyeksi PCA & K-Means (Okabe-Ito) */}
+        <rect
+          x="240"
+          y="56"
+          width="96"
+          height="126"
+          rx="1.5"
+          fill="none"
+          stroke="var(--hairline)"
+          strokeWidth="1"
+        />
+        <text
+          x="248"
+          y="69"
+          fontFamily="var(--font-jetbrains-mono), monospace"
+          fontSize="6.5"
+          letterSpacing="0.8"
+          fill="currentColor"
+          opacity="0.6"
+        >
+          PCA · K-MEANS
+        </text>
+        <line x1="288" y1="80" x2="288" y2="168" stroke="var(--hairline)" strokeWidth="1" />
+        <line x1="248" y1="124" x2="328" y2="124" stroke="var(--hairline)" strokeWidth="1" />
+        {/* Klaster rendah/terkontrol (success teal) */}
+        <circle cx="262" cy="144" r="2.5" fill="var(--success)" />
+        <circle cx="271" cy="152" r="2" fill="var(--success)" opacity="0.85" />
+        <circle cx="264" cy="156" r="2" fill="var(--success)" opacity="0.7" />
+        {/* Klaster seimbang (info blue) */}
+        <circle cx="281" cy="108" r="2.5" fill="var(--info)" />
+        <circle cx="290" cy="116" r="2" fill="var(--info)" opacity="0.85" />
+        <circle cx="275" cy="118" r="2" fill="var(--info)" opacity="0.7" />
+        {/* Klaster sorotan (primary red) */}
+        <circle cx="310" cy="96" r="8" fill="none" stroke="var(--primary)" strokeWidth="1" opacity="0.38" />
+        <circle cx="310" cy="96" r="3" fill="var(--primary)" />
+        <circle cx="318" cy="104" r="2" fill="var(--primary)" opacity="0.8" />
+        <circle cx="303" cy="89" r="2" fill="var(--primary)" opacity="0.7" />
+
+        {/* Strip alur bawah: 01 Android -> 02 Rust API -> 03 Bimbingan */}
+        <line x1="24" y1="194" x2="336" y2="194" stroke="var(--hairline)" strokeWidth="1" />
+
+        <rect x="24" y="206" width="90" height="44" rx="1.5" fill="var(--paper)" stroke="var(--hairline)" strokeWidth="1" />
+        <circle cx="34" cy="221" r="2" fill="var(--success)" />
+        <text x="41" y="223" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="6.5" fontWeight="600" fill="currentColor" opacity="0.6">01</text>
+        <text x="34" y="238" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="7.5" fontWeight="600" letterSpacing="0.5" fill="currentColor">ANDROID</text>
+
+        <path d="M118 228h12m-3-3l3 3-3 3" fill="none" stroke="var(--ink)" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" opacity="0.55" />
+
+        <rect x="135" y="206" width="90" height="44" rx="1.5" fill="var(--paper)" stroke="var(--primary)" strokeWidth="1" strokeOpacity="0.45" />
+        <circle cx="145" cy="221" r="2" fill="var(--primary)" />
+        <text x="152" y="223" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="6.5" fontWeight="600" fill="var(--primary)">02</text>
+        <text x="145" y="238" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="7.5" fontWeight="600" letterSpacing="0.5" fill="currentColor">RUST API</text>
+
+        <path d="M229 228h12m-3-3l3 3-3 3" fill="none" stroke="var(--ink)" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" opacity="0.55" />
+
+        <rect x="246" y="206" width="90" height="44" rx="1.5" fill="var(--paper)" stroke="var(--hairline)" strokeWidth="1" />
+        <circle cx="256" cy="221" r="2" fill="var(--info)" />
+        <text x="263" y="223" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="6.5" fontWeight="600" fill="currentColor" opacity="0.6">03</text>
+        <text x="256" y="238" fontFamily="var(--font-jetbrains-mono), monospace" fontSize="7.5" fontWeight="600" letterSpacing="0.5" fill="currentColor">BIMBINGAN</text>
       </svg>
-      <figcaption className="mt-3 text-center text-xs text-ink/65">Ilustrasi aktivitas mahasiswa dan ringkasan staf</figcaption>
+      <figcaption className="mt-3 text-center text-xs text-ink/65">Fig. 01 — Pemetaan waktu layar, jadwal kuliah WITA, dan klaster PCA.</figcaption>
     </figure>
   );
 }
@@ -632,13 +827,14 @@ function TechStack() {
     {
       label: "Backend",
       items: [
-        { name: "Rust",          url: "https://www.rust-lang.org/" },
-        { name: "Axum",          url: "https://docs.rs/axum/latest/axum/" },
-        { name: "sqlx",          url: "https://docs.rs/sqlx/latest/sqlx/" },
-        { name: "PostgreSQL",    url: "https://www.postgresql.org/docs/" },
-        { name: "Redis",         url: "https://redis.io/docs/" },
-        { name: "MQTT Mosquitto",url: "https://mosquitto.org/documentation/" },
-        { name: "WebSocket",     url: "https://developer.mozilla.org/docs/Web/API/WebSockets_API" },
+        { name: "Rust",           url: "https://www.rust-lang.org/" },
+        { name: "Axum",           url: "https://docs.rs/axum/latest/axum/" },
+        { name: "Tokio",          url: "https://tokio.rs/" },
+        { name: "sqlx",           url: "https://docs.rs/sqlx/latest/sqlx/" },
+        { name: "PostgreSQL",     url: "https://www.postgresql.org/docs/" },
+        { name: "Redis",          url: "https://redis.io/docs/" },
+        { name: "MQTT Mosquitto", url: "https://mosquitto.org/documentation/" },
+        { name: "WebSocket",      url: "https://developer.mozilla.org/docs/Web/API/WebSockets_API" },
       ],
     },
     {
@@ -649,7 +845,7 @@ function TechStack() {
         { name: "TypeScript",    url: "https://www.typescriptlang.org/docs/" },
         { name: "Tailwind v4",   url: "https://tailwindcss.com/docs" },
         { name: "Recharts",      url: "https://recharts.org/en-US/" },
-        { name: "WebSocket",     url: "https://developer.mozilla.org/docs/Web/API/WebSockets_API" },
+        { name: "Leaflet",       url: "https://leafletjs.com/reference.html" },
       ],
     },
     {
@@ -666,10 +862,20 @@ function TechStack() {
     {
       label: "ML & Data",
       items: [
-        { name: "PCA",                url: "https://scikit-learn.org/stable/modules/decomposition.html#pca" },
-        { name: "K-Means",            url: "https://scikit-learn.org/stable/modules/clustering.html#k-means" },
-        { name: "Silhouette",         url: "https://scikit-learn.org/stable/modules/clustering.html#silhouette-coefficient" },
-        { name: "Feature Engineering",url: "https://scikit-learn.org/stable/modules/feature_extraction.html" },
+        { name: "Rust Native ML",      url: "https://www.rust-lang.org/" },
+        { name: "PCA",                 url: "https://en.wikipedia.org/wiki/Principal_component_analysis" },
+        { name: "K-Means",             url: "https://en.wikipedia.org/wiki/K-means_clustering" },
+        { name: "Silhouette",          url: "https://en.wikipedia.org/wiki/Silhouette_(clustering)" },
+        { name: "Feature Engineering", url: "https://en.wikipedia.org/wiki/Feature_engineering" },
+      ],
+    },
+    {
+      label: "Asisten & Suara",
+      items: [
+        { name: "Sherpa-ONNX",    url: "https://k2-fsa.github.io/sherpa/onnx/" },
+        { name: "Vosk ASR",       url: "https://alphacephei.com/vosk/" },
+        { name: "ElevenLabs TTS", url: "https://elevenlabs.io/docs" },
+        { name: "Groq LLM",       url: "https://console.groq.com/docs" },
       ],
     },
     {
@@ -698,8 +904,9 @@ function TechStack() {
 
         <Reveal delay={140}>
           <p className="text-base sm:text-lg text-ink/65 leading-relaxed mt-6 max-w-2xl">
-            Setiap komponen punya tautan ke dokumentasi resminya, klik untuk
-            mempelajari lebih lanjut.
+            Seluruh layanan backend dan pipeline analisis berjalan native di
+            Rust tanpa runtime Python. Setiap komponen punya tautan ke
+            dokumentasi resminya.
           </p>
         </Reveal>
 

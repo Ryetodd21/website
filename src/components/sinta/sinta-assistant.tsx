@@ -1,7 +1,6 @@
 "use client";
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
   Copy,
@@ -32,26 +31,31 @@ import {
   type SintaCatalogItem,
   type SintaSegment,
 } from "@/lib/api";
-import { startSintaMicRecorder, type SintaMicSession } from "@/lib/sinta-audio";
+import {
+  isBrowserSpeechSupported,
+  startBrowserSpeechRecognition,
+  startSintaMicRecorder,
+  type SintaBrowserSpeechSession,
+  type SintaMicSession,
+} from "@/lib/sinta-audio";
 import { useUserProfile } from "@/lib/user-profile";
 import { STAFF_ROLES } from "@/components/auth/role-gate";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  ACTIVE_IDLE_CYCLE,
   CORE_PRELOAD_FRAMES,
-  GREETING_SEQUENCE,
-  LISTENING_CYCLE,
+  getSegmentCandidateFrames,
+  getSegmentSpeakingStyles,
   preloadSintaFrames,
-  preloadSintaIdleFrames,
   resolveSpeakingFrame,
-  SINTA_IDLE_FRAME_MS,
   SINTA_POSE_LABELS,
-  sintaFrameSrc,
-  sintaIdleFrameSrc,
-  STANDBY_IDLE_CYCLE,
-  THINKING_CYCLE,
+  type SintaSpeakingStyle,
 } from "@/lib/sinta-frames";
+import {
+  preloadIdleSheets,
+  preloadSpeakingSheets,
+  SintaStage,
+} from "@/components/sinta/sinta-stage";
 import { cn } from "@/lib/utils";
 
 const ReactMarkdown = lazy(() => import("react-markdown"));
@@ -106,6 +110,12 @@ const CATEGORY_LABELS: Record<string, string> = {
   guide: "Panduan",
 };
 
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
 function base64ToAudioBlobUrl(base64: string, contentType: string): string {
   const binary = window.atob(base64);
   const bytes = new Uint8Array(binary.length);
@@ -131,9 +141,11 @@ export function SintaAssistant() {
   const [liveTtsEnabled, setLiveTtsEnabled] = useState(true);
   const [trainingActive, setTrainingActive] = useState(false);
   const [asrLang, setAsrLang] = useState<SintaAsrLang>("id");
+  const [browserSttSupported, setBrowserSttSupported] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [liveTranscript, setLiveTranscript] = useState("");
   const [voiceDraft, setVoiceDraft] = useState<{ text: string; engine: string; lang: SintaAsrLang } | null>(null);
   const [messages, setMessages] = useState<SintaMessage[]>([]);
   const [input, setInput] = useState("");
@@ -141,7 +153,7 @@ export function SintaAssistant() {
   const [error, setError] = useState<string | null>(null);
 
   const [frame, setFrame] = useState<number>(1);
-  const [idleFrame, setIdleFrame] = useState<number>(1);
+  const [speakingStyle, setSpeakingStyle] = useState<SintaSpeakingStyle>("warm");
   const [poseCaption, setPoseCaption] = useState<string>("Siap membantu");
   const [greetingActive, setGreetingActive] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -152,6 +164,7 @@ export function SintaAssistant() {
   const asrAbortRef = useRef<AbortController | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const micSessionRef = useRef<SintaMicSession | null>(null);
+  const browserSpeechRef = useRef<SintaBrowserSpeechSession | null>(null);
   const recordTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordMaxRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSendRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -167,12 +180,6 @@ export function SintaAssistant() {
   const isLoading = pendingQuestion !== null;
   const isSpeaking = speakingMessageId !== null;
   const pageTitle = ROUTE_LABELS[pathname] ?? "Workspace Staf";
-  const canRunIdleLoop =
-    isStaff &&
-    !isSpeaking &&
-    !greetingActive &&
-    !reducedMotion &&
-    !(isOpen && (isLoading || isTranscribing || isRecording || isTypingInput));
 
   const stopPlayback = useCallback(() => {
     ttsAbortRef.current?.abort();
@@ -188,6 +195,16 @@ export function SintaAssistant() {
       audioRef.current = null;
     }
     setSpeakingMessageId(null);
+  }, []);
+
+  // Deteksi dukungan Web Speech API di client agar SSR/hydration identik
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    queueMicrotask(() => {
+      if (aliveRef.current) {
+        setBrowserSttSupported(isBrowserSpeechSupported());
+      }
+    });
   }, []);
 
   // Hormati prefers-reduced-motion secara reaktif
@@ -217,6 +234,8 @@ export function SintaAssistant() {
 
   const cancelMicAndAsr = useCallback(() => {
     clearVoiceTimers();
+    browserSpeechRef.current?.cancel();
+    browserSpeechRef.current = null;
     micSessionRef.current?.cancel();
     micSessionRef.current = null;
     asrAbortRef.current?.abort();
@@ -224,6 +243,7 @@ export function SintaAssistant() {
     setIsRecording(false);
     setIsTranscribing(false);
     setRecordSeconds(0);
+    setLiveTranscript("");
     setVoiceDraft(null);
   }, [clearVoiceTimers]);
 
@@ -236,6 +256,8 @@ export function SintaAssistant() {
       askAbortRef.current?.abort();
       asrAbortRef.current?.abort();
       ttsAbortRef.current?.abort();
+      browserSpeechRef.current?.cancel();
+      browserSpeechRef.current = null;
       micSessionRef.current?.cancel();
       micSessionRef.current = null;
       if (recordTickRef.current !== null) clearInterval(recordTickRef.current);
@@ -265,16 +287,22 @@ export function SintaAssistant() {
     return () => window.removeEventListener("sinta:open", handleOpen);
   }, [isStaff]);
 
-  // Preload frame inti saat pertama kali mount (standby) dan saat diaktifkan
+  // Preload sprite sheet idle saat mount (staf) & frame fallback bila reducedMotion aktif
   useEffect(() => {
     if (!isStaff) return;
-    preloadSintaFrames([1, 10, 11, 46]);
-    preloadSintaIdleFrames(Array.from({ length: 12 }, (_, index) => index + 1));
-  }, [isStaff]);
+    preloadIdleSheets();
+    if (reducedMotion) {
+      preloadSintaFrames([1, 10, 11, 46]);
+    }
+  }, [isStaff, reducedMotion]);
 
+  // Saat panel dibuka, preload sprite sheet bicara 24 FPS bertahap (0 byte ekstra saat launcher tertutup)
   useEffect(() => {
     if (!isStaff || !isOpen) return;
-    preloadSintaFrames(CORE_PRELOAD_FRAMES);
+    preloadSpeakingSheets();
+    if (reducedMotion) {
+      preloadSintaFrames(CORE_PRELOAD_FRAMES);
+    }
     const controller = new AbortController();
     getSintaCatalog(pathname, controller.signal)
       .then((res) => {
@@ -288,8 +316,10 @@ export function SintaAssistant() {
       .catch(() => {
         // Fallback topik lokal tetap tersedia jika katalog gagal dimuat
       });
-    return () => controller.abort();
-  }, [isStaff, isOpen, pathname]);
+    return () => {
+      controller.abort();
+    };
+  }, [isStaff, isOpen, pathname, reducedMotion]);
 
   // Fokus otomatis ke textarea saat panel dibuka; Escape menutup panel
   useEffect(() => {
@@ -322,83 +352,23 @@ export function SintaAssistant() {
   // Sapaan singkat begitu Sinta diaktifkan
   useEffect(() => {
     if (!isOpen || !greetingActive) return;
-    if (reducedMotion) {
-      const t = setTimeout(() => setGreetingActive(false), 700);
-      return () => clearTimeout(t);
-    }
-    let idx = 0;
-    let timerId: ReturnType<typeof setTimeout>;
-    const step = () => {
-      if (idx >= GREETING_SEQUENCE.length) {
-        setGreetingActive(false);
-        return;
-      }
-      const item = GREETING_SEQUENCE[idx++];
-      setFrame(item.frame);
-      setPoseCaption(SINTA_POSE_LABELS[item.frame] ?? "Menyapa");
-      timerId = setTimeout(step, item.ms);
-    };
-    timerId = setTimeout(step, 0);
-    return () => clearTimeout(timerId);
-  }, [isOpen, greetingActive, reducedMotion]);
+    const t = setTimeout(() => setGreetingActive(false), 1200);
+    return () => clearTimeout(t);
+  }, [isOpen, greetingActive]);
 
-  // Idle art loop berganti 1 frame per 2 detik, terpisah dari pose ekspresi.
-  useEffect(() => {
-    if (!canRunIdleLoop) return;
-    let index = 0;
-    let timerId: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      setIdleFrame((index % 12) + 1);
-      index += 1;
-      timerId = setTimeout(tick, SINTA_IDLE_FRAME_MS);
-    };
-    timerId = setTimeout(tick, 0);
-    return () => clearTimeout(timerId);
-  }, [canRunIdleLoop]);
-
-  // Mesin animasi IDLE: dibedakan antara PRA-AKTIF (standby) vs SESUDAH AKTIF (idle/mengetik/berpikir)
-  useEffect(() => {
-    if (!isStaff || isSpeaking || greetingActive || reducedMotion) return;
-    if (!isOpen && launcherHovered) return;
-
-    const cycle = !isOpen
-      ? STANDBY_IDLE_CYCLE
-      : isLoading || isTranscribing
-        ? THINKING_CYCLE
-        : isRecording || isTypingInput
-          ? LISTENING_CYCLE
-          : ACTIVE_IDLE_CYCLE;
-    const fixedCaption = !isOpen
-      ? null
-      : isTranscribing
-        ? "Mengubah suara jadi teks..."
-        : isLoading
-          ? "Mencari konteks yang tepat..."
-          : isRecording
-            ? `Mendengarkan suara (${asrLang === "id" ? "ID" : "US"})...`
-            : isTypingInput
-              ? "Mendengarkan pertanyaan Anda..."
-              : null;
-
-    let idx = 0;
-    let timerId: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      const cur = cycle[idx % cycle.length];
-      idx += 1;
-      setFrame(cur.frame);
-      setPoseCaption(fixedCaption ?? SINTA_POSE_LABELS[cur.frame] ?? "Siap membantu");
-      timerId = setTimeout(tick, cur.ms);
-    };
-    timerId = setTimeout(tick, 0);
-    return () => clearTimeout(timerId);
-  }, [isStaff, isOpen, isSpeaking, greetingActive, isLoading, isTranscribing, isRecording, isTypingInput, asrLang, launcherHovered, reducedMotion]);
-
-  // Pemutar animasi frame + suara Sinta (bank pre-baked maupun fallback live TTS)
+  // Pemutar animasi gaya + suara Sinta (bank pre-baked maupun fallback live TTS)
   const playAnswer = useCallback(
     async (data: PlaybackData, allowAudio: boolean) => {
       stopPlayback();
-      preloadSintaFrames(data.segments.map((s) => s.pose));
+      const firstStyles = data.segments[0] ? getSegmentSpeakingStyles(data.segments[0]) : ["warm" as const];
+      const initialStyle = firstStyles[0] ?? "warm";
+      setSpeakingStyle(initialStyle);
+      preloadSpeakingSheets(initialStyle);
+      if (reducedMotion) {
+        preloadSintaFrames(data.segments.flatMap((s) => getSegmentCandidateFrames(s)));
+      }
       setSpeakingMessageId(data.messageId);
+      const speechSeed = Math.floor(Math.random() * 1_000_000);
 
       let audioSrc = data.audioUrl;
       let visemes = data.visemes;
@@ -448,25 +418,48 @@ export function SintaAssistant() {
 
       if (!aliveRef.current) return;
 
+      let lastStyle: SintaSpeakingStyle | "" = "";
+      let lastFallbackFrame = -1;
+      let lastCaption = "";
+      const applySpokenFrameAt = (elapsedMs: number) => {
+        const resolved = resolveSpeakingFrame({
+          elapsedMs,
+          segments,
+          visemes,
+          reducedMotion,
+          seed: speechSeed,
+        });
+        const nextStyle = resolved.speakingClip?.style;
+        if (nextStyle && nextStyle !== lastStyle) {
+          lastStyle = nextStyle;
+          setSpeakingStyle(nextStyle);
+        }
+        if (resolved.frame !== lastFallbackFrame) {
+          lastFallbackFrame = resolved.frame;
+          setFrame(resolved.frame);
+        }
+        if (resolved.activeSegment) {
+          const nextCaption =
+            SINTA_POSE_LABELS[resolved.frame] ??
+            SINTA_POSE_LABELS[resolved.activeSegment.pose] ??
+            "Menjelaskan";
+          if (nextCaption !== lastCaption) {
+            lastCaption = nextCaption;
+            setPoseCaption(nextCaption);
+          }
+        }
+      };
+
       const runTimerAnimation = () => {
         if (typeof requestAnimationFrame !== "function") {
           setSpeakingMessageId(null);
           return;
         }
-        const startTime = performance.now();
+        const startTime = nowMs();
         const step = () => {
           if (!aliveRef.current) return;
-          const elapsed = performance.now() - startTime;
-          const resolved = resolveSpeakingFrame({
-            elapsedMs: elapsed,
-            segments,
-            visemes,
-            reducedMotion,
-          });
-          setFrame(resolved.frame);
-          if (resolved.activeSegment) {
-            setPoseCaption(SINTA_POSE_LABELS[resolved.activeSegment.pose] ?? "Menjelaskan");
-          }
+          const elapsed = nowMs() - startTime;
+          applySpokenFrameAt(elapsed);
           if (elapsed < durationMs) {
             rafRef.current = requestAnimationFrame(step);
           } else {
@@ -481,17 +474,12 @@ export function SintaAssistant() {
         const audioUrls = audioSrc.split("|").filter(Boolean);
         const audio = new Audio();
         let audioIndex = 0;
-        let currentStartMs = 0;
+        let playedMs = 0;
         audioRef.current = audio;
         const syncAudioFrame = () => {
           if (!aliveRef.current || audioRef.current !== audio) return;
           if (audio.ended || audio.paused) return;
-          const elapsed = audio.currentTime * 1000 + currentStartMs;
-          const resolved = resolveSpeakingFrame({ elapsedMs: elapsed, segments, visemes, reducedMotion });
-          setFrame(resolved.frame);
-          if (resolved.activeSegment) {
-            setPoseCaption(SINTA_POSE_LABELS[resolved.activeSegment.pose] ?? "Menjelaskan");
-          }
+          applySpokenFrameAt(audio.currentTime * 1000 + playedMs);
           rafRef.current = requestAnimationFrame(syncAudioFrame);
         };
         const playNext = async () => {
@@ -503,7 +491,6 @@ export function SintaAssistant() {
           }
           const clipIndex = audioIndex;
           audioIndex += 1;
-          currentStartMs = audioUrls.length > 1 ? (segments[clipIndex]?.start_ms ?? 0) : 0;
           audio.src = audioUrls[clipIndex];
           try {
             await audio.play();
@@ -519,6 +506,11 @@ export function SintaAssistant() {
         audio.onended = () => {
           if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
           rafRef.current = null;
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            playedMs += Math.round(audio.duration * 1000);
+          } else {
+            playedMs += Math.round(audio.currentTime * 1000);
+          }
           void playNext();
         };
         audio.onerror = () => {
@@ -630,7 +622,50 @@ export function SintaAssistant() {
     });
   }
 
+  function scheduleVoiceDraftAutoSend(heard: string, engine: string, lang: SintaAsrLang) {
+    setVoiceDraft({ text: heard, engine, lang });
+    autoSendRef.current = setTimeout(() => {
+      autoSendRef.current = null;
+      if (!aliveRef.current) return;
+      setVoiceDraft(null);
+      void handleAsk(heard);
+    }, 1800);
+  }
+
+  async function startServerWavRecording() {
+    if (trainingActive) {
+      setError("Pengenalan suara server dijeda selama pelatihan model ML berlangsung.");
+      return;
+    }
+    try {
+      const session = await startSintaMicRecorder();
+      if (!aliveRef.current) {
+        session.cancel();
+        return;
+      }
+      micSessionRef.current = session;
+      setIsRecording(true);
+      setRecordSeconds(0);
+      recordTickRef.current = setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+      recordMaxRef.current = setTimeout(() => {
+        void handleStopRecording();
+      }, 20_000);
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Izin mikrofon ditolak atau perangkat audio tidak ditemukan."
+      );
+    }
+  }
+
   async function handleStopRecording() {
+    if (browserSpeechRef.current) {
+      browserSpeechRef.current.stop();
+      return;
+    }
     const session = micSessionRef.current;
     if (!session) return;
     micSessionRef.current = null;
@@ -652,13 +687,7 @@ export function SintaAssistant() {
         setError("Suara belum terdengar jelas. Coba bicara lebih dekat ke mikrofon.");
         return;
       }
-      setVoiceDraft({ text: heard, engine: res.engine, lang: asrLang });
-      autoSendRef.current = setTimeout(() => {
-        autoSendRef.current = null;
-        if (!aliveRef.current) return;
-        setVoiceDraft(null);
-        void handleAsk(heard);
-      }, 1800);
+      scheduleVoiceDraftAutoSend(heard, res.engine, asrLang);
     } catch (failure) {
       if (!aliveRef.current || ctrl.signal.aborted) return;
       setError(
@@ -684,28 +713,60 @@ export function SintaAssistant() {
     stopPlayback();
     setGreetingActive(false);
     setError(null);
-    try {
-      const session = await startSintaMicRecorder();
-      if (!aliveRef.current) {
-        session.cancel();
+
+    if (browserSttSupported) {
+      try {
+        const langAtStart = asrLang;
+        const speechSession = startBrowserSpeechRecognition({
+          lang: langAtStart,
+          onInterim(text) {
+            if (!aliveRef.current || browserSpeechRef.current !== speechSession) return;
+            setLiveTranscript(text);
+          },
+          onFinal(text) {
+            if (!aliveRef.current || browserSpeechRef.current !== speechSession) return;
+            browserSpeechRef.current = null;
+            clearVoiceTimers();
+            setIsRecording(false);
+            setRecordSeconds(0);
+            setLiveTranscript("");
+            if (!text) {
+              setError("Suara belum terdengar jelas. Coba bicara lebih dekat ke mikrofon.");
+              return;
+            }
+            scheduleVoiceDraftAutoSend(text, "browser-speech", langAtStart);
+          },
+          onError(code, msg) {
+            if (!aliveRef.current || browserSpeechRef.current !== speechSession) return;
+            browserSpeechRef.current = null;
+            clearVoiceTimers();
+            setIsRecording(false);
+            setRecordSeconds(0);
+            setLiveTranscript("");
+            if ((code === "network" || code === "service-not-allowed") && !trainingActive) {
+              void startServerWavRecording();
+              return;
+            }
+            setError(msg);
+          },
+        });
+        browserSpeechRef.current = speechSession;
+        setIsRecording(true);
+        setRecordSeconds(0);
+        setLiveTranscript("");
+        recordTickRef.current = setInterval(() => {
+          setRecordSeconds((s) => s + 1);
+        }, 1000);
+        recordMaxRef.current = setTimeout(() => {
+          speechSession.stop();
+        }, 20_000);
         return;
+      } catch {
+        // Browser menolak membuat sesi SpeechRecognition -> fallback ke rekaman WAV server
       }
-      micSessionRef.current = session;
-      setIsRecording(true);
-      setRecordSeconds(0);
-      recordTickRef.current = setInterval(() => {
-        setRecordSeconds((s) => s + 1);
-      }, 1000);
-      recordMaxRef.current = setTimeout(() => {
-        void handleStopRecording();
-      }, 20_000);
-    } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Izin mikrofon ditolak atau perangkat audio tidak ditemukan."
-      );
     }
+
+    await startServerWavRecording();
   }
 
   function handleClearChat() {
@@ -722,48 +783,33 @@ export function SintaAssistant() {
     ? !isOpen
       ? launcherHovered
         ? 46
-        : reducedMotion
-          ? 1
-          : frame
-      : greetingActive && reducedMotion
+        : 1
+      : greetingActive
         ? 46
-        : reducedMotion
-          ? isLoading || isTranscribing
-            ? 41
-            : isRecording || isTypingInput
-              ? 50
-              : 11
-          : frame
+        : isLoading || isTranscribing
+          ? 41
+          : isRecording || isTypingInput
+            ? 50
+            : 11
     : frame;
 
-  const displayIdleFrame = canRunIdleLoop && !(!isOpen && launcherHovered) ? idleFrame : null;
   const displayCaption = !isSpeaking
     ? !isOpen
       ? launcherHovered
         ? SINTA_POSE_LABELS[46]
-        : reducedMotion
-          ? "Siap membantu"
-          : poseCaption
-      : greetingActive && reducedMotion
+        : "Siap membantu"
+      : greetingActive
         ? SINTA_POSE_LABELS[46]
-        : reducedMotion
-          ? isTranscribing
-            ? "Mengubah suara jadi teks..."
-            : isLoading
-              ? "Mencari konteks yang tepat..."
-              : isRecording
-                ? `Mendengarkan suara (${asrLang === "id" ? "ID" : "US"})...`
-                : isTypingInput
-                  ? "Mendengarkan pertanyaan Anda..."
-                  : "Tanya apa saja di halaman ini"
-          : poseCaption
+        : isTranscribing
+          ? "Mengubah suara jadi teks..."
+          : isLoading
+            ? "Mencari konteks yang tepat..."
+            : isRecording
+              ? `Mendengarkan suara (${asrLang === "id" ? "ID" : "US"})...`
+              : isTypingInput
+                ? "Mendengarkan pertanyaan Anda..."
+                : "Tanya apa saja di halaman ini"
     : poseCaption;
-
-  const characterMotionClass = isSpeaking
-    ? "sinta-speaking-motion"
-    : isOpen
-      ? "sinta-active-idle-motion"
-      : "sinta-standby-motion";
 
   return (
     <div
@@ -788,16 +834,14 @@ export function SintaAssistant() {
         >
           <span className="pointer-events-none relative -mb-3 mr-1 block h-28 w-24 select-none sm:h-32 sm:w-28">
             <div aria-hidden="true" className="sinta-cloud absolute -bottom-1 left-1/2 z-0 h-4 w-24 -translate-x-1/2 sm:w-28" />
-            <Image
-              src={displayIdleFrame ? sintaIdleFrameSrc(displayIdleFrame) : sintaFrameSrc(displayFrame)}
+            <SintaStage
+              active={isStaff}
+              wantSpeaking={isSpeaking}
+              desiredStyle={speakingStyle}
+              reducedMotion={reducedMotion}
+              fallbackFrame={displayFrame}
               alt=""
-              width={512}
-              height={640}
-              unoptimized
-              className={cn(
-                "relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_8px_18px_rgba(0,0,0,0.22)] transition-transform duration-200 group-hover:scale-105",
-                characterMotionClass
-              )}
+              className="relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_8px_18px_rgba(0,0,0,0.22)]"
             />
           </span>
           <span className="flex min-h-11 items-center gap-2 rounded-full border border-hairline bg-card/95 px-4 py-2 text-sm font-semibold text-ink shadow-[0_8px_24px_rgba(0,0,0,0.14)] backdrop-blur-sm transition-colors group-hover:border-primary group-hover:text-primary">
@@ -817,16 +861,14 @@ export function SintaAssistant() {
             <div className="relative flex items-end gap-3 border-b border-hairline bg-gradient-to-br from-primary/10 via-paper to-card px-4 pt-3 pb-2.5">
               <div className="relative h-36 w-30 shrink-0 select-none sm:h-40 sm:w-32 md:hidden">
                 <div aria-hidden="true" className="sinta-cloud absolute -bottom-1 left-1/2 z-0 h-5 w-28 -translate-x-1/2 sm:w-32" />
-                <Image
-                  src={displayIdleFrame ? sintaIdleFrameSrc(displayIdleFrame) : sintaFrameSrc(displayFrame)}
+                <SintaStage
+                  active={isStaff}
+                  wantSpeaking={isSpeaking}
+                  desiredStyle={speakingStyle}
+                  reducedMotion={reducedMotion}
+                  fallbackFrame={displayFrame}
                   alt={`Karakter Sinta — ${displayCaption}`}
-                  width={512}
-                  height={640}
-                  unoptimized
-                  className={cn(
-                    "relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_6px_14px_rgba(0,0,0,0.18)]",
-                    characterMotionClass
-                  )}
+                  className="relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_6px_14px_rgba(0,0,0,0.18)]"
                 />
               </div>
 
@@ -1112,11 +1154,13 @@ export function SintaAssistant() {
               >
                 <p className="font-semibold text-primary">
                   Suara terdeteksi (
-                  {voiceDraft.engine === "sherpa-dolphin"
-                    ? "Sherpa ID"
-                    : voiceDraft.engine === "vosk"
-                      ? "Vosk"
-                      : "ASR"}{" "}
+                  {voiceDraft.engine === "browser-speech"
+                    ? "STT Browser"
+                    : voiceDraft.engine === "sherpa-dolphin"
+                      ? "Sherpa ID"
+                      : voiceDraft.engine === "vosk"
+                        ? "Vosk"
+                        : "ASR"}{" "}
                   · {voiceDraft.lang === "id" ? "Indonesia" : "USA"}) — mengirim otomatis...
                 </p>
                 <p className="mt-1 break-words text-sm text-ink">&ldquo;{voiceDraft.text}&rdquo;</p>
@@ -1165,6 +1209,17 @@ export function SintaAssistant() {
               </div>
             )}
 
+            {isRecording && liveTranscript && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-2.5 rounded-xl border border-hairline bg-paper px-3 py-2 text-xs text-ink"
+              >
+                <span className="font-medium text-primary">Mendengarkan: </span>
+                <span>{liveTranscript}</span>
+              </div>
+            )}
+
             <div className="mb-2 flex items-center justify-between gap-2">
               <div
                 role="group"
@@ -1203,20 +1258,24 @@ export function SintaAssistant() {
               <span
                 className={cn(
                   "truncate text-[11px]",
-                  trainingActive ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+                  !browserSttSupported && trainingActive
+                    ? "font-medium text-amber-600 dark:text-amber-400"
+                    : "text-muted-foreground"
                 )}
               >
-                {trainingActive
-                  ? "Suara dijeda (training ML)"
-                  : asrLang === "en-us"
-                    ? asrAvail?.vosk_us_ready
-                      ? "Vosk US aktif"
-                      : "ASR US"
-                    : asrAvail?.sherpa_id_ready
-                      ? "Sherpa ID aktif"
-                      : asrAvail?.vosk_id_ready
-                        ? "Vosk ID aktif"
-                        : "ASR ID"}
+                {browserSttSupported
+                  ? `STT Browser (${asrLang === "en-us" ? "US" : "ID"})`
+                  : trainingActive
+                    ? "Suara dijeda (training ML)"
+                    : asrLang === "en-us"
+                      ? asrAvail?.vosk_us_ready
+                        ? "Vosk US aktif"
+                        : "ASR US"
+                      : asrAvail?.sherpa_id_ready
+                        ? "Sherpa ID aktif"
+                        : asrAvail?.vosk_id_ready
+                          ? "Vosk ID aktif"
+                          : "ASR ID"}
               </span>
             </div>
 
@@ -1253,13 +1312,13 @@ export function SintaAssistant() {
               <Button
                 type="button"
                 variant={isRecording ? "destructive" : "outline"}
-                disabled={isLoading || isTranscribing || trainingActive}
+                disabled={isLoading || isTranscribing || (trainingActive && !browserSttSupported)}
                 onClick={(event) => {
                   event.preventDefault();
                   void handleToggleMic();
                 }}
                 aria-label={
-                  trainingActive
+                  trainingActive && !browserSttSupported
                     ? "Mikrofon dijeda selama pelatihan model ML berlangsung"
                     : isRecording
                       ? "Hentikan rekaman suara"
@@ -1267,11 +1326,13 @@ export function SintaAssistant() {
                 }
                 aria-pressed={isRecording}
                 title={
-                  trainingActive
+                  trainingActive && !browserSttSupported
                     ? "Pengenalan suara dijeda sementara saat pelatihan model ML berlangsung"
                     : isRecording
-                      ? "Klik untuk berhenti & transkrip"
-                      : "Bicara lewat mikrofon"
+                      ? "Klik untuk berhenti & kirim"
+                      : browserSttSupported
+                        ? "Bicara langsung lewat STT browser"
+                        : "Bicara lewat mikrofon"
                 }
                 className="min-h-11 min-w-11 shrink-0 px-2.5"
               >
@@ -1323,16 +1384,14 @@ export function SintaAssistant() {
             className="pointer-events-none relative hidden shrink-0 select-none md:block md:h-52 md:w-40 lg:h-60 lg:w-48"
           >
             <div className="sinta-cloud absolute -bottom-1 left-1/2 z-0 h-6 w-36 -translate-x-1/2 lg:w-44" />
-            <Image
-              src={displayIdleFrame ? sintaIdleFrameSrc(displayIdleFrame) : sintaFrameSrc(displayFrame)}
+            <SintaStage
+              active={isStaff}
+              wantSpeaking={isSpeaking}
+              desiredStyle={speakingStyle}
+              reducedMotion={reducedMotion}
+              fallbackFrame={displayFrame}
               alt=""
-              width={512}
-              height={640}
-              unoptimized
-              className={cn(
-                "relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_10px_22px_rgba(0,0,0,0.22)]",
-                characterMotionClass
-              )}
+              className="relative z-10 h-full w-full object-contain object-bottom drop-shadow-[0_10px_22px_rgba(0,0,0,0.22)]"
             />
           </div>
         </div>

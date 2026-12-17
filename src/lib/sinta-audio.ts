@@ -90,6 +90,191 @@ export interface SintaMicSession {
   cancel: () => void;
 }
 
+export interface SintaBrowserSpeechSession {
+  stop: () => void;
+  cancel: () => void;
+}
+
+interface BrowserSpeechAlternative {
+  readonly transcript: string;
+}
+
+interface BrowserSpeechResult {
+  readonly isFinal: boolean;
+  readonly 0: BrowserSpeechAlternative;
+}
+
+interface BrowserSpeechResultList {
+  readonly length: number;
+  readonly [index: number]: BrowserSpeechResult;
+}
+
+interface BrowserSpeechRecognitionEvent {
+  readonly results: BrowserSpeechResultList;
+}
+
+interface BrowserSpeechRecognitionErrorEvent {
+  readonly error: string;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+type SpeechWindow = Window & {
+  SpeechRecognition?: BrowserSpeechRecognitionCtor;
+  webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+};
+
+function getSpeechRecognitionCtor(): BrowserSpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as SpeechWindow;
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+export function isBrowserSpeechSupported(): boolean {
+  return getSpeechRecognitionCtor() !== null;
+}
+
+function mapSpeechErrorMessage(code: string): string {
+  switch (code) {
+    case "not-allowed":
+    case "service-not-allowed":
+      return "Izin mikrofon atau layanan ucapan browser ditolak.";
+    case "audio-capture":
+      return "Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain.";
+    case "no-speech":
+      return "Suara belum terdengar jelas. Coba bicara lebih dekat ke mikrofon.";
+    case "network":
+      return "Layanan transkripsi browser tidak terhubung ke jaringan.";
+    case "aborted":
+      return "";
+    default:
+      return "Pengenalan suara browser gagal dijalankan.";
+  }
+}
+
+export function startBrowserSpeechRecognition(options: {
+  lang: "id" | "en-us";
+  onInterim?: (text: string) => void;
+  onFinal: (text: string) => void;
+  onError: (code: string, message: string) => void;
+  onEnd?: () => void;
+}): SintaBrowserSpeechSession {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) {
+    throw new Error("Browser ini belum mendukung Web Speech API.");
+  }
+
+  const rec = new Ctor();
+  rec.lang = options.lang === "en-us" ? "en-US" : "id-ID";
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+
+  let finalText = "";
+  let latestCombined = "";
+  let settled = false;
+  let cancelled = false;
+  let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearSilence = () => {
+    if (silenceTimer !== null) {
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+    }
+  };
+
+  rec.onresult = (event) => {
+    if (cancelled || settled) return;
+    let builtFinal = "";
+    let builtInterim = "";
+    for (let i = 0; i < event.results.length; i++) {
+      const res = event.results[i];
+      const transcript = res?.[0]?.transcript ?? "";
+      if (res?.isFinal) {
+        builtFinal += transcript + " ";
+      } else {
+        builtInterim += transcript + " ";
+      }
+    }
+    finalText = builtFinal.trim();
+    latestCombined = `${builtFinal}${builtInterim}`.replace(/\s+/g, " ").trim();
+    options.onInterim?.(latestCombined);
+
+    clearSilence();
+    if (finalText) {
+      silenceTimer = setTimeout(() => {
+        silenceTimer = null;
+        if (!cancelled && !settled) {
+          try {
+            rec.stop();
+          } catch {
+            // Abaikan jika sesi sudah berhenti
+          }
+        }
+      }, 1600);
+    }
+  };
+
+  rec.onerror = (event) => {
+    clearSilence();
+    if (cancelled || settled) return;
+    const code = event?.error || "unknown";
+    if (code === "aborted") return;
+    settled = true;
+    const msg = mapSpeechErrorMessage(code);
+    options.onError(code, msg || "Pengenalan suara browser gagal dijalankan.");
+  };
+
+  rec.onend = () => {
+    clearSilence();
+    if (cancelled || settled) return;
+    settled = true;
+    const text = (finalText || latestCombined).trim();
+    options.onFinal(text);
+    options.onEnd?.();
+  };
+
+  rec.start();
+
+  return {
+    stop() {
+      clearSilence();
+      if (cancelled || settled) return;
+      try {
+        rec.stop();
+      } catch {
+        // Jika browser sudah menghentikan recognition, selesaikan langsung dengan teks terakhir
+        settled = true;
+        options.onFinal((finalText || latestCombined).trim());
+        options.onEnd?.();
+      }
+    },
+    cancel() {
+      cancelled = true;
+      settled = true;
+      clearSilence();
+      try {
+        rec.abort();
+      } catch {
+        // Abaikan jika sesi sudah berhenti
+      }
+    },
+  };
+}
+
 export function isMicSupported(): boolean {
   return (
     typeof window !== "undefined" &&

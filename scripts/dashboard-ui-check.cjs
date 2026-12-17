@@ -246,22 +246,83 @@ async function main() {
   assert.match(text(chart), /Lihat data kelompok/);
   assert.equal(nodes(chart, node => node.type === 'table').length, 1);
 
-  // Tanya Sinta: frame resolver (gesture intro/outro + viseme lip-sync + reduced-motion) & widget guard/flow
+  // Tanya Sinta: frame versioning, variasi pose kontekstual + reduced-motion, & STT browser
   const sintaFrames = load('src/lib/sinta-frames.ts', {});
-  assert.equal(sintaFrames.sintaFrameSrc(1), '/sinta/frames/sinta_0001.webp');
-  assert.equal(sintaFrames.sintaFrameSrc(99), '/sinta/frames/sinta_0060.webp');
+  const vQuery = `?v=${sintaFrames.SINTA_ASSET_VERSION}`;
+  assert.equal(sintaFrames.sintaFrameSrc(1), `/sinta/frames/sinta_0001.webp${vQuery}`);
+  assert.equal(sintaFrames.sintaFrameSrc(72), `/sinta/frames/sinta_0072.webp${vQuery}`);
+  assert.equal(sintaFrames.sintaFrameSrc(99), `/sinta/frames/sinta_0072.webp${vQuery}`);
+  assert.equal(sintaFrames.sintaIdleFrameSrc(1), `/sinta/idle/idle_0001.webp${vQuery}`);
+  assert.equal(sintaFrames.sintaSheetSrc('idle_0'), `/sinta/sheets/idle_0.webp${vQuery}`);
+  assert.equal(sintaFrames.sintaSheetSrc('speak_happy'), `/sinta/sheets/speak_happy.webp${vQuery}`);
+  assert.equal(sintaFrames.SINTA_SHEET_SPECS.idle_0.cols, 6);
+  assert.equal(sintaFrames.SINTA_SHEET_SPECS.speak_warm.cols, 8);
+  assert.equal(sintaFrames.SINTA_SHEET_SPECS.speak_warm.rows, 6);
+  const idleTile1 = sintaFrames.getClipTileRect('idle', 1);
+  assert.equal(idleTile1.sheetId, 'idle_0');
+  assert.equal(idleTile1.sx, 0);
+  assert.equal(idleTile1.sy, 0);
+  const idleTile37 = sintaFrames.getClipTileRect('idle', 37);
+  assert.equal(idleTile37.sheetId, 'idle_1');
+  assert.equal(idleTile37.sx, 0);
+  assert.equal(idleTile37.sy, 0);
+  const speakTile48 = sintaFrames.getClipTileRect('happy', 48);
+  assert.equal(speakTile48.sheetId, 'speak_happy');
+  assert.equal(speakTile48.sx, 7 * 512);
+  assert.equal(speakTile48.sy, 5 * 640);
+
+  const trIdleToSpeak = sintaFrames.stepConnectedSintaAnimation({ clip: 'idle', frame: 5 }, { wantSpeaking: true, desiredStyle: 'happy' });
+  assert.equal(trIdleToSpeak.clip, 'happy', 'Idle transitions to requested speaking style');
+  assert.equal(trIdleToSpeak.frame, 1, 'Idle -> speak starts cleanly at Hub Pose frame 1');
+  const trBlinkHold = sintaFrames.stepConnectedSintaAnimation({ clip: 'idle', frame: 35 }, { wantSpeaking: true, desiredStyle: 'happy' });
+  assert.equal(trBlinkHold.clip, 'idle', 'Idle mid-blink finishes blink before starting speaking clip');
+  assert.equal(trBlinkHold.frame, 36);
+  const trNoMidCut = sintaFrames.stepConnectedSintaAnimation({ clip: 'happy', frame: 20 }, { wantSpeaking: true, desiredStyle: 'focus' });
+  assert.equal(trNoMidCut.clip, 'happy', 'Never hard-cuts mid-clip when desiredStyle changes');
+  assert.equal(trNoMidCut.frame, 21);
+  const trHubSwitch = sintaFrames.stepConnectedSintaAnimation({ clip: 'happy', frame: 48 }, { wantSpeaking: true, desiredStyle: 'focus' });
+  assert.equal(trHubSwitch.clip, 'focus', 'Switches speaking style cleanly via Hub Pose at end of clip');
+  assert.equal(trHubSwitch.frame, 1);
+  const trRewindEarly = sintaFrames.stepConnectedSintaAnimation({ clip: 'happy', frame: 5 }, { wantSpeaking: false, desiredStyle: 'happy' });
+  assert.equal(trRewindEarly.clip, 'happy');
+  assert.equal(trRewindEarly.frame, 4, 'Early stop winds arms smoothly back toward Hub Pose');
+  const trReturnIdle = sintaFrames.stepConnectedSintaAnimation({ clip: 'happy', frame: 48 }, { wantSpeaking: false, desiredStyle: 'happy' });
+  assert.equal(trReturnIdle.clip, 'idle', 'Returns cleanly to idle frame 1 from Hub Pose');
+  assert.equal(trReturnIdle.frame, 1);
+
   const segs = [
-    { text: 'Segmen satu', pose: 46, emo: 'happy', start_ms: 0, end_ms: 4000 },
-    { text: 'Segmen dua', pose: 39, emo: 'confident', start_ms: 4000, end_ms: 8000 },
+    { text: 'Halo selamat datang di halaman ini', pose: 46, emo: 'happy', start_ms: 0, end_ms: 4000 },
+    { text: 'Perhatikan aturan wajib berikut', pose: 39, emo: 'confident', start_ms: 4000, end_ms: 8000 },
   ];
   const vis = [[0, 2], [1500, 3], [2200, 6], [5500, 7]];
-  assert.equal(sintaFrames.SINTA_IDLE_FRAME_MS, 2000, 'Idle loop switches 1 frame per 2 seconds');
-  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 200, segments: segs, visemes: vis, reducedMotion: false }).frame, 46, 'First sentence shows its single pose frame');
-  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: false }).frame, 46, 'Mid-sentence holds 1 frame for the entire sentence without viseme flicker');
-  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: true }).frame, 46, 'Reduced motion holds contextual pose without fast lip swap');
-  assert.equal(sintaFrames.resolveSpeakingFrame({ elapsedMs: 4200, segments: segs, visemes: vis, reducedMotion: false }).frame, 39, 'Second sentence switches gesture pose');
+  assert.equal(sintaFrames.SINTA_IDLE_FPS, 24, 'Idle loop runs at 24 fps');
+  assert.equal(sintaFrames.SINTA_IDLE_FRAME_COUNT, 72, 'Idle loop uses 72 frames (3s @ 24fps)');
+  assert.ok(Math.abs(sintaFrames.SINTA_IDLE_FRAME_MS - 1000 / 24) < 0.01, 'Idle frame duration matches 24 fps');
+  assert.equal(sintaFrames.SINTA_SPEAKING_FPS, 24, 'Speaking loop runs at 24 fps');
+  assert.equal(sintaFrames.SINTA_SPEAKING_FRAME_COUNT, 48, 'Speaking loop uses 48 frames (2s @ 24fps)');
+  assert.ok(Math.abs(sintaFrames.SINTA_SPEAKING_FRAME_MS - 1000 / 24) < 0.01, 'Speaking frame duration matches 24 fps');
+  assert.equal(sintaFrames.sintaSpeakingFrameSrc('happy'), `/sinta/sheets/speak_happy.webp${vQuery}`);
+  assert.equal(sintaFrames.sintaSpeakingFrameSrc('focus'), `/sinta/sheets/speak_focus.webp${vQuery}`);
+  const speak0 = sintaFrames.resolveSpeakingFrame({ elapsedMs: 0, segments: segs, visemes: vis, reducedMotion: false, seed: 42 });
+  assert.equal(speak0.frame, 46, 'First beat of sentence opens with segment pose');
+  assert.equal(speak0.speakingClip?.style, 'happy', '0ms uses happy speaking loop style');
+  assert.equal(speak0.speakingClip?.frame, 1, '0ms plays first frame of happy speaking loop');
+  const speak42 = sintaFrames.resolveSpeakingFrame({ elapsedMs: 42, segments: segs, visemes: vis, reducedMotion: false, seed: 42 });
+  assert.equal(speak42.speakingClip?.style, 'happy', '42ms keeps happy speaking loop style');
+  assert.equal(speak42.speakingClip?.frame, 2, '42ms advances to frame 2 at 24 fps');
+  const midBeatResolved = sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: false, seed: 42 });
+  const midBeatFrame = midBeatResolved.frame;
+  const seg1Pool = sintaFrames.getSegmentCandidateFrames(segs[0]);
+  assert.ok(seg1Pool.includes(midBeatFrame) && midBeatFrame !== 46, 'Mid-sentence varies across context-appropriate pool instead of staying frozen on 1 frame');
+  assert.ok(midBeatResolved.speakingClip && midBeatResolved.speakingClip.style !== 'happy', 'Past 2.0s cycle shifts speaking clip style deterministically without immediate repeat');
+  const reducedResolved = sintaFrames.resolveSpeakingFrame({ elapsedMs: 2300, segments: segs, visemes: vis, reducedMotion: true, seed: 42 });
+  assert.equal(reducedResolved.frame, 46, 'Reduced motion holds contextual pose without pose switches');
+  assert.equal(reducedResolved.speakingClip, null, 'Reduced motion disables 24 fps speaking loop');
+  const seg2Resolved = sintaFrames.resolveSpeakingFrame({ elapsedMs: 4200, segments: segs, visemes: vis, reducedMotion: false, seed: 42 });
+  assert.equal(seg2Resolved.frame, 39, 'Second sentence switches gesture pose');
+  assert.equal(seg2Resolved.speakingClip?.style, 'focus', 'Second sentence switches speaking clip style to focus');
 
-  // Uji encoder WAV PCM16 16kHz (kompatibel Vosk & Whisper)
+  // Uji encoder WAV PCM16 16kHz + Web Speech API browser STT wrapper
   const sintaAudio = load('src/lib/sinta-audio.ts', {});
   const ds = sintaAudio.downsampleLinear(new Float32Array(480), 48000, 16000);
   assert.equal(ds.length, 160, '48kHz -> 16kHz downsamples 3:1');
@@ -271,19 +332,86 @@ async function main() {
   assert.equal(wavHdr.slice(0, 4), 'RIFF');
   assert.equal(wavHdr.slice(8, 12), 'WAVE');
 
+  let mockSpeechInstance = null;
+  const mockSpeechWindow = {
+    webkitSpeechRecognition: function MockSpeechRecognition() {
+      const inst = {
+        started: false,
+        start() { inst.started = true; },
+        stop() { inst.onend?.(); },
+        abort() {},
+      };
+      mockSpeechInstance = inst;
+      return inst;
+    },
+  };
+  const sintaAudioWithSpeech = load('src/lib/sinta-audio.ts', {}, { window: mockSpeechWindow });
+  assert.equal(sintaAudioWithSpeech.isBrowserSpeechSupported(), true, 'Detects webkitSpeechRecognition when available');
+  const speechEvents = { interim: [], final: [] };
+  const speechSession = sintaAudioWithSpeech.startBrowserSpeechRecognition({
+    lang: 'id',
+    onInterim: text => speechEvents.interim.push(text),
+    onFinal: text => speechEvents.final.push(text),
+    onError: () => {},
+  });
+  assert.equal(mockSpeechInstance.lang, 'id-ID');
+  mockSpeechInstance.onresult({ results: [{ isFinal: false, 0: { transcript: 'arti badge' } }] });
+  assert.equal(speechEvents.interim[0], 'arti badge');
+  mockSpeechInstance.onresult({ results: [{ isFinal: true, 0: { transcript: 'arti badge klaster' } }] });
+  speechSession.stop();
+  assert.equal(speechEvents.final[0], 'arti badge klaster');
+
+  const stageHooks = hooks();
+  const SintaStage = load('src/components/sinta/sinta-stage.tsx', {
+    react: stageHooks.api,
+    'next/image': { __esModule: true, default: 'img' },
+    '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+    '@/lib/sinta-frames': sintaFrames,
+  }).SintaStage;
+  const stagePosterTree = stageHooks.render(() => SintaStage({
+    active: true,
+    wantSpeaking: false,
+    desiredStyle: 'warm',
+    reducedMotion: false,
+    fallbackFrame: 1,
+    alt: 'Sinta',
+    className: 'stage-cls',
+  }));
+  const stageImg = find(stagePosterTree, node => node.type === 'img');
+  const stageCanvas = find(stagePosterTree, node => node.type === 'canvas');
+  assert.equal(stageImg.props.src, `/sinta/idle/idle_0001.webp${vQuery}`, 'SintaStage shows idle poster before canvas draws');
+  assert.equal(stageCanvas.props.width, 512);
+  assert.equal(stageCanvas.props.height, 640);
+  // Canvas wajib tetap `absolute inset-0` di atas poster; `className` pemanggil (berisi `relative`)
+  // harus lebih dulu agar tidak menimpa positioning canvas saat kelas digabung.
+  assert.ok(
+    stageCanvas.props.className.indexOf('absolute') > stageCanvas.props.className.indexOf('stage-cls'),
+    'Canvas absolute positioning must override caller relative class'
+  );
+  stageHooks.unmount();
+
   const sintaHooks = hooks();
   const sintaCalls = [];
   let sintaReply = deferred();
   let currentRole = 'mahasiswa';
   const loadSinta = (reactApi, overrides = {}, globals = {}) => load('src/components/sinta/sinta-assistant.tsx', {
     react: reactApi,
-    'next/image': { default: props => ({ type: 'img', props }) },
+    'next/image': { __esModule: true, default: 'img' },
     'next/navigation': { usePathname: () => '/dashboard' },
     '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
     '@/lib/user-profile': { useUserProfile: () => ({ profile: { role: currentRole } }) },
     '@/components/auth/role-gate': { STAFF_ROLES: ['admin', 'dosen'] },
     '@/lib/sinta-frames': sintaFrames,
-    '@/lib/sinta-audio': { startSintaMicRecorder() { return Promise.reject(new Error('no mic in node')); } },
+    '@/components/sinta/sinta-stage': {
+      preloadIdleSheets() {},
+      preloadSpeakingSheets() {},
+      SintaStage: 'SintaStage',
+    },
+    '@/lib/sinta-audio': {
+      isBrowserSpeechSupported: () => false,
+      startBrowserSpeechRecognition() { throw new Error('no speech api in node'); },
+      startSintaMicRecorder() { return Promise.reject(new Error('no mic in node')); },
+    },
     '@/lib/api': {
       getSintaCatalog() { return Promise.resolve({ items: [], recommended: [], total: 0, live_tts_enabled: false }); },
       askSinta(payload, options) { sintaCalls.push({ payload, options }); return sintaReply.promise; },
@@ -305,12 +433,13 @@ async function main() {
   assert.ok(sintaDialog && desktopStage, 'Desktop Sinta stage must render alongside open chat');
   assert.equal(nodes(sintaDialog, node => node.props?.['data-slot'] === 'sinta-desktop-stage').length, 0, 'Desktop Sinta stage must live outside the chat dialog');
   assert.match(String(openedTree.props?.className || ''), /md:right-10/, 'Desktop Sinta widget is inset from the bottom-right edge');
-  const sintaImgSrc = () => find(renderSinta(), node => typeof node.props?.src === 'string' && node.props.src.startsWith('/sinta/')).props.src;
-  assert.match(sintaImgSrc(), /^\/sinta\/frames\/sinta_/, 'Open panel during greeting must render expression frame, not idle loop');
+  const sintaStage = () => find(renderSinta(), node => node.type === 'SintaStage').props;
+  assert.equal(sintaStage().fallbackFrame, 46, 'Open panel during greeting holds greeting fallback frame');
+  assert.equal(sintaStage().wantSpeaking, false);
   const draft = value => find(renderSinta(), node => node.props?.id === 'sinta-question').props.onChange({ target: { value } });
   const send = () => find(renderSinta(), node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   draft('Tombol unduh ringkasan itu apa?'); send(); send();
-  assert.match(sintaImgSrc(), /^\/sinta\/frames\/sinta_/, 'Open panel while loading must render thinking frame, not idle loop');
+  assert.equal(sintaStage().fallbackFrame, 41, 'Open panel while loading uses thinking fallback frame');
   assert.equal(sintaCalls.length, 1, 'Double submit must not duplicate Sinta request');
   assert.equal(sintaCalls[0].payload.current_route, '/dashboard');
   sintaReply.reject(new Error('synthetic outage')); await flush();
@@ -375,7 +504,9 @@ async function main() {
   assert.ok(nextFrame, 'Audio playback must schedule requestAnimationFrame');
   nextFrame();
   assert.equal(elapsedSamples[0], 200, 'Single-file multi-segment audio must start at 0ms, not segments[1].start_ms');
-  assert.equal(find(renderAudioSinta(), node => typeof node.props?.src === 'string' && node.props.src.startsWith('/sinta/')).props.src, '/sinta/frames/sinta_0046.webp');
+  const speakingStage = find(renderAudioSinta(), node => node.type === 'SintaStage').props;
+  assert.equal(speakingStage.wantSpeaking, true, 'Audio playback activates connected speaking stage');
+  assert.equal(speakingStage.desiredStyle, 'happy', 'First happy segment sets desiredStyle to happy');
   audioReply = deferred(); sendAudioAsk();
   audioReply.resolve({ source: 'bank', entry_id: 'one_seg', domain: 'sinta', route: '*', title: 'One', category: 'guide', markdown: 'Satu', spoken_text: 'Satu', audio_url: '/sinta/audio/one.mp3', duration_ms: 4000, segments: [segs[0]], visemes: vis, related: [] });
   await flush();
@@ -386,6 +517,8 @@ async function main() {
 
   const apiSource = fs.readFileSync('src/lib/api.ts', 'utf8');
   assert.match(apiSource, /signal: options\?\.signal/);
+  const sintaSource = fs.readFileSync('src/components/sinta/sinta-assistant.tsx', 'utf8');
+  assert.doesNotMatch(sintaSource, /sinta-standby-motion|sinta-active-idle-motion|sinta-speaking-motion/);
   console.log('PASS metric animation/placeholder/reduced-motion/cleanup, active-model points cancellation, independent loading/retry, stale-response cancellation, dynamic cluster labels/table, Tanya Sinta role-gate/frames/ask/stop/retry');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

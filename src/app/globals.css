@@ -2028,24 +2028,6 @@
 .ai-prose :is(th, td) { border-bottom: 1px solid var(--hairline); padding: 0.75rem; text-align: left; vertical-align: top; }
 .ai-prose > :first-child { margin-top: 0; }
 
-/* Tanya Sinta floating character motion — otomatis nonaktif pada prefers-reduced-motion di bawah */
-@keyframes sinta-standby-float {
-  0%, 100% { transform: translateY(0px) rotate(0deg); }
-  50% { transform: translateY(-4px) rotate(-0.8deg); }
-}
-@keyframes sinta-active-breathe {
-  0%, 100% { transform: translateY(0px) scale(1); }
-  50% { transform: translateY(-2.5px) scale(1.012); }
-}
-@keyframes sinta-speak-bob {
-  0%, 100% { transform: translateY(0px) scale(1); }
-  35% { transform: translateY(-2px) scale(1.016); }
-  70% { transform: translateY(0.5px) scale(1.006); }
-}
-.sinta-standby-motion { animation: sinta-standby-float 3.8s ease-in-out infinite; }
-.sinta-active-idle-motion { animation: sinta-active-breathe 3.2s ease-in-out infinite; }
-.sinta-speaking-motion { animation: sinta-speak-bob 0.9s ease-in-out infinite; }
-
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .dashboard-shell *, .dashboard-shell *::before, .dashboard-shell *::after {
@@ -2072,7 +2054,6 @@
 .sinta-cloud::before { left: 18%; width: 42%; height: 0.95rem; }
 .sinta-cloud::after { right: 16%; width: 36%; height: 0.7rem; }
 @media (prefers-reduced-motion: reduce) {
-  .sinta-standby-motion, .sinta-active-idle-motion, .sinta-speaking-motion { animation: none !important; }
   .sinta-cloud { filter: none; }
 }
 

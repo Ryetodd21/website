@@ -174,7 +174,7 @@ Smoke publik cepat: `/`, `/login`, `/privacy`, `/kontributor`, `/register`, `/ap
 
 ## Deploy
 
-Production VPS `root@213.163.207.199`, `/opt/monitorung`:
+Production VPS `root@95.111.192.85`, `/opt/monitorung`:
 
 ```bash
 docker compose --env-file .env.production -f docker-compose.yml -f compose.vps.yml build web
@@ -182,6 +182,10 @@ docker compose --env-file .env.production -f docker-compose.yml -f compose.vps.y
 ```
 
 Saat mengubah aset di `public/`, verifikasi ukuran **di dalam container** (`docker exec monitorung-web ls -l public/<file>`), bukan hanya di host — pernah terjadi rsync mendarat di direktori salah sehingga image dibangun dari aset lama.
+
+Status 2026-12-11 (Web v2: Sinta `?v=20261211` + variasi pose + STT browser + Landing Rust native): `monitorung-web:latest` `39e5c7d686bd` (`387 MB`, rollback `:rollback` `677787fe822e`) aktif di VPS `95.111.192.85` (`healthy`, `restarts=0`), dipasangkan dengan `monitorung-api:rust` `02505ed4ac83`. Terverifikasi lokal (`lint`, `tsc`, `regression-check.cjs`, `dashboard-ui-check.cjs`, `next build`) serta publik/origin (`/`, `/login`, `/api/status` `200`, `/sinta/frames/sinta_0001.webp?v=20261211` `26116 B`, `/sinta/idle/idle_0001.webp?v=20261211` `26328 B`, HTML memuat `FIG. 01` dan `Rust Native ML`).
+
+Status 2026-12-11 (Sinta realistis 72 frame + 12 idle): `monitorung-web:latest` `677787fe822e` (`387 MB`) aktif di VPS `95.111.192.85` (`healthy`, `restarts=0`), dipasangkan dengan `monitorung-api:rust` `02505ed4ac83` (rollback `:rollback` `583062831252`). Di dalam container terverifikasi `72` frame (`sinta_0001..0072.webp`), `12` idle (`idle_0001..0012.webp`, `512×640`), dan `117` MP3 dengan SHA-256 identik lokal; origin `/sinta/frames/sinta_0001.webp` (`26116 B`), `sinta_0072.webp` (`21346 B`), `idle_0001.webp` (`26328 B`) → `200`.
 
 Status 2026-12-03 (deploy Tanya Sinta + ASR): `monitorung-web:latest` `2d5971348321` (`384 MB`) aktif di VPS (`healthy`, `RestartCount=0`), dipasangkan dengan `monitorung-api:rust` `9604694a29d8`. Origin & publik: `/`, `/login`, `/sinta/frames/sinta_0001.webp`, `/sinta/audio/sinta_intro.mp3`, `/api/status` 200; `/ai` & `/api/ai/chat` 404; `/api/sinta/catalog` tanpa sesi 401; CSP `media-src 'self' blob: data:` dan `Permissions-Policy: microphone=(self)` aktif. Rollback: `monitorung-web:rollback` `416e67d88ac6`. **Belum diuji/deploy ulang:** suntingan lokal pasca-deploy pada `src/lib/api.ts` (retry 1× `askSinta` untuk `NetworkError`) dan `src/components/sinta/sinta-assistant.tsx` (berhenti mencoba live TTS saat kuota habis/training).
 
